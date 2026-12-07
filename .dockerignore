@@ -1,0 +1,7 @@
+.git
+.env
+.env.*
+.modrek-studio
+.modrek-tools
+node_modules
+*.log
