@@ -1,0 +1,101 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "MODREK: list installation plans",
+      "type": "shell",
+      "command": "node tools/install.mjs list",
+      "problemMatcher": []
+    },
+    {
+      "label": "MODREK: install light (may use quota)",
+      "type": "shell",
+      "command": "node",
+      "args": [
+        "tools/install.mjs",
+        "light",
+        "--confirm"
+      ],
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
+      "label": "MODREK: install media (may use quota)",
+      "type": "shell",
+      "command": "node",
+      "args": [
+        "tools/install.mjs",
+        "media",
+        "--confirm"
+      ],
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
+      "label": "MODREK: install voice (may use quota)",
+      "type": "shell",
+      "command": "node",
+      "args": [
+        "tools/install.mjs",
+        "voice",
+        "--confirm"
+      ],
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
+      "label": "MODREK: install agents (may use quota)",
+      "type": "shell",
+      "command": "node",
+      "args": [
+        "tools/install.mjs",
+        "agents",
+        "--confirm"
+      ],
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
+      "label": "MODREK: install cli (may use quota)",
+      "type": "shell",
+      "command": "node",
+      "args": [
+        "tools/install.mjs",
+        "cli",
+        "--confirm"
+      ],
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
+      "label": "MODREK: install all (may use quota)",
+      "type": "shell",
+      "command": "node",
+      "args": [
+        "tools/install.mjs",
+        "all",
+        "--confirm"
+      ],
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    }
+  ]
+}
