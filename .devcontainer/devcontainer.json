@@ -1,0 +1,8 @@
+{
+  "name": "MODREK AI",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:1-22-bookworm",
+  "forwardPorts": [3000],
+  "portsAttributes": {"3000":{"label":"MODREK AI","onAutoForward":"openBrowser"}},
+  "postCreateCommand": "npm test",
+  "features": {"ghcr.io/devcontainers/features/docker-in-docker:2": {}}
+}
