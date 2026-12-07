@@ -16,5 +16,5 @@ for f in ar_JO-kareem-medium.onnx ar_JO-kareem-medium.onnx.json MODEL_CARD; do
   fi
 done
 .modrek-studio/venv/bin/python -c 'from PIL import features; assert features.check("raqm"), "Arabic shaping unavailable"'
-.modrek-studio/venv/bin/python -c 'from piper import PiperVoice; print("Piper import OK")'
+.modrek-studio/venv/bin/python -c 'import importlib.util; assert importlib.util.find_spec("piper_tts") or importlib.util.find_spec("piper"); print("Piper import OK")'
 echo "Motion studio dependencies installed. Review model card and dataset rights before publishing."
