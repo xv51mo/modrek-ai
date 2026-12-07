@@ -1,15 +1,26 @@
-import json, math, pathlib, subprocess, sys, wave
+import json, math, os, pathlib, subprocess, sys, wave
+import shutil
 from PIL import Image, ImageDraw, ImageFont, features
-from piper import PiperVoice
+try:
+    from piper_tts import PiperVoice
+except ImportError:
+    from piper import PiperVoice
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 MODEL=ROOT/'.modrek-studio/models/ar_JO-kareem-medium.onnx'
 FONT='/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf'
 BOLD='/usr/share/fonts/truetype/noto/NotoSansArabic-Bold.ttf'
+if os.name=='nt':
+    FONT=str(pathlib.Path(os.environ.get('WINDIR',r'C:\Windows'))/'Fonts/tahoma.ttf')
+    BOLD=str(pathlib.Path(os.environ.get('WINDIR',r'C:\Windows'))/'Fonts/tahomabd.ttf')
+FFMPEG=shutil.which('ffmpeg')
+if not FFMPEG:
+    import imageio_ffmpeg
+    FFMPEG=imageio_ffmpeg.get_ffmpeg_exe()
 W,H=1080,1920
 FPS=24
 PALETTES=[('#101625','#BDF479','#FFFFFF','#253449'),('#172039','#80E8FF','#FFFFFF','#263D56'),('#281D35','#FBC7F0','#FFFFFF','#4A365B'),('#182B27','#F6DD85','#FFFFFF','#36594C')]
 def run(args,timeout=150):
-    subprocess.run(args,check=True,timeout=timeout,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    subprocess.run([FFMPEG,*args[1:]],check=True,timeout=timeout,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 def wrap(draw,text,font,limit):
     result=[];line=''
     for word in text.split():
