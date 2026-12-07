@@ -1,0 +1,205 @@
+[
+  {
+    "id": "openchatcut",
+    "name": "OpenChatCut",
+    "group": "media",
+    "url": "https://github.com/0xsline/OpenChatCut",
+    "mode": "source",
+    "note": "محرر محلي وMCP؛ يحتاج بناء التطبيق أو نسخة سطح المكتب"
+  },
+  {
+    "id": "open-edit",
+    "name": "OpenEdit",
+    "group": "media",
+    "url": "https://github.com/veedstudio/open-edit",
+    "mode": "npm",
+    "note": "CLI ومهارة تحرير؛ يحتاج FFmpeg",
+    "packages": [
+      "@veedstudio/openedit-cli"
+    ],
+    "check": "openedit"
+  },
+  {
+    "id": "ai-video-editor",
+    "name": "AI Video Editor",
+    "group": "media",
+    "url": "https://github.com/MartinDelophy/ai-video-editor",
+    "mode": "source",
+    "note": "محرر محلي ومهارات؛ يحتاج بناء مستقل"
+  },
+  {
+    "id": "remotion",
+    "name": "Remotion",
+    "group": "media",
+    "url": "https://github.com/remotion-dev/remotion",
+    "mode": "npm",
+    "note": "تصيير فيديو React؛ راجع الترخيص",
+    "packages": [
+      "remotion",
+      "@remotion/cli",
+      "react",
+      "react-dom"
+    ],
+    "check": "remotion"
+  },
+  {
+    "id": "claude-motion",
+    "name": "Claude Motion",
+    "group": "media",
+    "url": "https://github.com/whaleyxbt/claude-motion",
+    "mode": "source",
+    "note": "قوالب ومهارات موشن؛ يحتاج إعداد مشروع"
+  },
+  {
+    "id": "snapcn",
+    "name": "Snapcn",
+    "group": "media",
+    "url": "https://github.com/shadcn-labs/snapcn",
+    "mode": "source",
+    "note": "سجل مكونات Remotion؛ تثبّت المكونات المختارة داخل مشروع"
+  },
+  {
+    "id": "diffusionstudio",
+    "name": "Diffusion Studio Agent",
+    "group": "media",
+    "url": "https://github.com/diffusionstudio/agent",
+    "mode": "source",
+    "note": "إطار تحرير فيديو؛ راجع إعداد المستودع"
+  },
+  {
+    "id": "production-crew",
+    "name": "Production Crew",
+    "group": "media",
+    "url": "https://github.com/shuffleo/production-crew",
+    "mode": "source",
+    "note": "مسارات إنتاج ومهارات؛ بعض المزودين مدفوعون"
+  },
+  {
+    "id": "fish-speech",
+    "name": "Fish Speech",
+    "group": "voice",
+    "url": "https://github.com/fishaudio/fish-speech",
+    "mode": "source",
+    "note": "أوزان وبيئة صوت منفصلة؛ GPU وترخيص خاص"
+  },
+  {
+    "id": "chatterbox",
+    "name": "Chatterbox",
+    "group": "voice",
+    "url": "https://github.com/resemble-ai/chatterbox",
+    "mode": "pip",
+    "note": "نموذج صوت؛ أوزان منفصلة؛ المشروع مؤرشف",
+    "packages": [
+      "chatterbox-tts"
+    ],
+    "check": "chatterbox"
+  },
+  {
+    "id": "coqui",
+    "name": "Coqui TTS",
+    "group": "voice",
+    "url": "https://github.com/coqui-ai/TTS",
+    "mode": "source",
+    "note": "نسخة أصلية قديمة؛ تحتاج Python متوافق وأوزان بترخيص مناسب"
+  },
+  {
+    "id": "piper",
+    "name": "Piper",
+    "group": "voice",
+    "url": "https://github.com/rhasspy/piper",
+    "mode": "pip",
+    "note": "المستودع الأصلي مؤرشف؛ حزمة Piper الحالية تحتاج نموذج صوت",
+    "packages": [
+      "piper-tts"
+    ],
+    "check": "piper"
+  },
+  {
+    "id": "dify",
+    "name": "Dify",
+    "group": "agents",
+    "url": "https://github.com/langgenius/dify",
+    "mode": "source",
+    "note": "خدمة مستقلة متعددة الحاويات؛ شروط ترخيص إضافية"
+  },
+  {
+    "id": "openhands",
+    "name": "OpenHands",
+    "group": "agents",
+    "url": "https://github.com/All-Hands-AI/OpenHands",
+    "mode": "worker",
+    "note": "تكامل Docker موجود؛ يتطلب بناء الصورة"
+  },
+  {
+    "id": "langgraph",
+    "name": "LangGraph",
+    "group": "agents",
+    "url": "https://github.com/langchain-ai/langgraph",
+    "mode": "pip",
+    "note": "SDK لتنظيم الوكلاء؛ يحتاج كود ربط",
+    "packages": [
+      "langgraph"
+    ],
+    "check": "langgraph"
+  },
+  {
+    "id": "openai-agents",
+    "name": "OpenAI Agents SDK",
+    "group": "agents",
+    "url": "https://github.com/openai/openai-agents-python",
+    "mode": "pip",
+    "note": "SDK للوكلاء؛ يحتاج كود ربط ومزود نموذج",
+    "packages": [
+      "openai-agents"
+    ],
+    "check": "agents"
+  },
+  {
+    "id": "codex",
+    "name": "Codex CLI",
+    "group": "cli",
+    "url": "https://github.com/openai/codex",
+    "mode": "npm",
+    "note": "وكيل برمجة؛ تسجيل دخول أو API",
+    "packages": [
+      "@openai/codex"
+    ],
+    "check": "codex"
+  },
+  {
+    "id": "gemini",
+    "name": "Gemini CLI",
+    "group": "cli",
+    "url": "https://github.com/google-gemini/gemini-cli",
+    "mode": "npm",
+    "note": "وكيل برمجة؛ صلاحيات مزود مؤهلة، لا تفترض أنه مجاني",
+    "packages": [
+      "@google/gemini-cli"
+    ],
+    "check": "gemini"
+  },
+  {
+    "id": "claude-code",
+    "name": "Claude Code",
+    "group": "cli",
+    "url": "https://github.com/anthropics/claude-code",
+    "mode": "manual",
+    "note": "المثبت الرسمي الأصلي؛ يحتاج تسجيل دخول أو API"
+  },
+  {
+    "id": "xai",
+    "name": "xAI API",
+    "group": "cli",
+    "url": "https://docs.x.ai/build/overview",
+    "mode": "api",
+    "note": "خدمة API وليست حزمة تثبيت؛ تحتاج مفتاحاً ورصيداً"
+  },
+  {
+    "id": "grok-cli",
+    "name": "Grok CLI",
+    "group": "cli",
+    "url": "https://github.com/superagent-ai/grok-cli",
+    "mode": "source",
+    "note": "وكيل طرف ثالث؛ يحتاج إعداد ومفتاح xAI"
+  }
+]
