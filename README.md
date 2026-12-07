@@ -41,3 +41,7 @@ bash workers/build.sh computer
 - https://github.com/OpenHands/software-agent-sdk
 - https://github.com/browser-use/browser-use
 - https://playwright.dev/python/docs/browser-contexts
+
+
+## مكتبة الأدوات الموسعة
+تمت إضافة 21 أداة مطلوبة إلى `tools/catalog.json` وواجهة مكتبة GitHub. للتثبيت من Codespaces استخدم Command Palette → Tasks: Run Task → MODREK: install light (may use quota)، أو اختر مجموعة أخرى. راجع `tools/README.md`. الحالة تُعرض من سجل التثبيت المحلي، وليس من مجرد إضافة الرابط. الأدوات الجديدة ليست مدمجة في تنفيذ المحادثة بعد.
