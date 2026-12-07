@@ -96,6 +96,16 @@
         "reveal": "always",
         "panel": "dedicated"
       }
+    },
+    {
+      "label": "MODREK: setup motion studio (uses quota)",
+      "type": "shell",
+      "command": "bash studio/setup.sh",
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
     }
   ]
 }
