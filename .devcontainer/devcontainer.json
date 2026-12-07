@@ -11,9 +11,10 @@
       "requireLocalPort": true
     }
   },
-  "postCreateCommand": "npm test && bash studio/setup.sh",
+  "postCreateCommand": "bash .devcontainer/start.sh && npm test && bash studio/setup.sh",
   "features": {
     "ghcr.io/devcontainers/features/docker-in-docker:2": {}
   },
-  "postStartCommand": "bash .devcontainer/start.sh"
+  "postStartCommand": "bash .devcontainer/start.sh",
+  "postAttachCommand": "bash .devcontainer/start.sh"
 }
