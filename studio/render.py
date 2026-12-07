@@ -17,7 +17,9 @@ if not FFMPEG:
     import imageio_ffmpeg
     FFMPEG=imageio_ffmpeg.get_ffmpeg_exe()
 W,H=1080,1920
-FPS=24
+FREE=os.environ.get('MODREK_LOW_RESOURCE')=='1'
+FPS=15 if FREE else 24
+OUT_W,OUT_H=(720,1280) if FREE else (1080,1920)
 PALETTES=[('#101625','#BDF479','#FFFFFF','#253449'),('#172039','#80E8FF','#FFFFFF','#263D56'),('#281D35','#FBC7F0','#FFFFFF','#4A365B'),('#182B27','#F6DD85','#FFFFFF','#36594C')]
 def run(args,timeout=150):
     subprocess.run([FFMPEG,*args[1:]],check=True,timeout=timeout,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
@@ -80,15 +82,15 @@ def main():
         with wave.open(str(wav),'rb') as f:seconds=f.getnframes()/f.getframerate()
         if seconds<=0 or seconds>30:raise ValueError('Invalid narration duration; shorten scene')
         frames=math.ceil((seconds+0.35)*FPS);dur=frames/FPS;total+=dur
-        if total>90:raise ValueError('Video duration exceeds 90 seconds')
+        if total>(20 if FREE else 90):raise ValueError('Video duration exceeds plan limit')
         frame(scene,i,len(scenes),png)
         fadeout=max(0,dur-0.15)
-        vf=f"zoompan=z='1+0.025*on/{frames}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d={frames}:s=1080x1920:fps={FPS},fade=t=in:st=0:d=0.12,fade=t=out:st={fadeout:.4f}:d=0.15,format=yuv420p"
-        run(['ffmpeg','-nostdin','-v','error','-y','-i',str(png),'-i',str(wav),'-vf',vf,'-af','apad','-t',f'{dur:.6f}','-c:v','libx264','-preset','veryfast','-crf','23','-threads','2','-c:a','aac','-ar','48000','-ac','1','-b:a','96k',str(clip)])
+        vf=f"zoompan=z='1+0.025*on/{frames}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d={frames}:s={OUT_W}x{OUT_H}:fps={FPS},fade=t=in:st=0:d=0.12,fade=t=out:st={fadeout:.4f}:d=0.15,format=yuv420p"
+        run(['ffmpeg','-nostdin','-v','error','-y','-i',str(png),'-i',str(wav),'-filter_threads','1','-vf',vf,'-af','apad','-t',f'{dur:.6f}','-c:v','libx264','-preset','ultrafast' if FREE else 'veryfast','-crf','26' if FREE else '23','-threads','1' if FREE else '2','-c:a','aac','-ar','48000','-ac','1','-b:a','96k',str(clip)])
         clips.append(clip)
     playlist=out/'concat.txt';playlist.write_text(''.join("file '"+p.name+"'\n" for p in clips),encoding='utf8')
     run(['ffmpeg','-nostdin','-v','error','-y','-f','concat','-safe','1','-i',str(playlist),'-c','copy','-movflags','+faststart',str(out/'video.mp4')])
     for p in out.iterdir():
         if p.name!='video.mp4':p.unlink()
-    print(json.dumps({'seconds':round(total,1),'scenes':len(scenes),'resolution':'1080x1920'}))
+    print(json.dumps({'seconds':round(total,1),'scenes':len(scenes),'resolution':f'{OUT_W}x{OUT_H}'}))
 if __name__=='__main__':main()
