@@ -11,7 +11,7 @@
       "requireLocalPort": true
     }
   },
-  "postCreateCommand": "npm test",
+  "postCreateCommand": "npm test && bash studio/setup.sh",
   "features": {
     "ghcr.io/devcontainers/features/docker-in-docker:2": {}
   },
