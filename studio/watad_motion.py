@@ -58,30 +58,60 @@ def photo(query, used):
     key = os.environ.get("PIXABAY_API_KEY")
     if not key:
         raise RuntimeError("Missing PIXABAY_API_KEY")
-    for term in [query, " ".join(query.split()[:2]), query.split()[0]]:
-        data = json_http("https://pixabay.com/api/?"+urlencode({"key":key,"q":term,"image_type":"photo","safesearch":"true","per_page":12}))
-        for hit in data.get("hits",[]):
-            if hit["id"] in used: continue
-            url = hit.get("largeImageURL","")
-            p = urlsplit(url)
-            if p.scheme!="https" or not (p.hostname=="pixabay.com" or (p.hostname or "").endswith(".pixabay.com")): continue
-            try:
-                with requests.get(url,timeout=(15,40),stream=True,allow_redirects=False) as r:
-                    if r.status_code != 200: continue
-                    raw=bytearray()
-                    for chunk in r.iter_content(65536):
-                        raw.extend(chunk)
-                        if len(raw)>12*1024*1024: break
-                if len(raw)>12*1024*1024: continue
-                im=Image.open(io.BytesIO(raw))
-            except (requests.RequestException, OSError, ValueError):
-                continue
-            if im.width*im.height>30_000_000: continue
-            im=ImageOps.exif_transpose(im).convert("RGB")
-            im.thumbnail((1400,1400))
-            used.add(hit["id"])
-            return im, {"id":hit["id"],"page":hit.get("pageURL"),"artist":hit.get("user")}
-    raise RuntimeError("No distinct Pixabay photo for: "+query)
+    words = query.split()
+    terms = list(dict.fromkeys([query, " ".join(words[:2]), *words]))
+    # Search increasingly broad terms; prefer unique photographs over illustrations.
+    fallback = None
+    for kind in ("photo", "illustration"):
+        for term in terms:
+            if not term.strip(): continue
+            data = json_http("https://pixabay.com/api/?"+urlencode({"key":key,"q":term,"image_type":kind,"safesearch":"true","per_page":25}))
+            for hit in data.get("hits",[]):
+                hid = hit.get("id")
+                if hid is None or (hid in used and fallback is not None): continue
+                for field in ("webformatURL","largeImageURL","previewURL"):
+                    url = hit.get(field,"")
+                    p = urlsplit(url)
+                    if p.scheme!="https" or not (p.hostname=="pixabay.com" or (p.hostname or "").endswith(".pixabay.com")): continue
+                    try:
+                        with requests.get(url,timeout=(8,15),stream=True,allow_redirects=False) as r:
+                            if r.status_code != 200: continue
+                            raw=bytearray()
+                            for chunk in r.iter_content(65536):
+                                raw.extend(chunk)
+                                if len(raw)>12*1024*1024: break
+                        if len(raw)>12*1024*1024: continue
+                        im=Image.open(io.BytesIO(raw))
+                        if im.width*im.height>30_000_000: continue
+                        im=ImageOps.exif_transpose(im).convert("RGB")
+                        im.thumbnail((1400,1400))
+                    except (requests.RequestException, OSError, ValueError):
+                        continue
+                    src={"id":hid,"page":hit.get("pageURL"),"artist":hit.get("user"),"query":term,"kind":kind,"image_field":field}
+                    if hid not in used:
+                        used.add(hid)
+                        return im,src
+                    if fallback is None:
+                        fallback=(im,dict(src,reused=True))
+                    break
+    if fallback is not None: return fallback
+    return None, {"kind":"original_graphic","query":query,"reason":"No usable Pixabay image"}
+
+def graphic_photo(index):
+    # Honest original geometric artwork, not a stock photograph.
+    im=Image.new("RGB",(840,840),"#172b35")
+    d=ImageDraw.Draw(im)
+    for k in range(8):
+        r=65+k*48
+        d.ellipse((420-r,420-r,420+r,420+r),outline="#40c6b5",width=4)
+    for k in range(6):
+        a=k*math.tau/6+index*.4
+        x=420+300*math.cos(a);y=420+300*math.sin(a)
+        d.line((420,420,x,y),fill="#e6b467",width=6)
+        d.rounded_rectangle((x-37,y-37,x+37,y+37),radius=12,fill="#e6b467")
+    d.rounded_rectangle((315,315,525,525),radius=32,fill="#f4eee3")
+    d.ellipse((380,380,460,460),fill="#172b35")
+    return im
 
 @lru_cache(maxsize=40)
 def font(size):
@@ -244,9 +274,14 @@ def worker(job,topic):
         stage="photos"
         update(job,progress=35,stage=stage)
         used=set();photos=[];sources=[]
-        for s in scenes:
+        for index,s in enumerate(scenes):
             im,src=photo(s["query"],used)
-            photos.append(im);sources.append(src)
+            photos.append(im if im is not None else graphic_photo(index))
+            sources.append(src)
+            update(job,progress=35+int(18*(index+1)/len(scenes)))
+        if not any(src.get("kind")=="photo" for src in sources):
+            raise RuntimeError("Pixabay: no downloadable photographs across the scene searches; check image CDN access")
+        update(job,graphic_scenes=sum(src.get("kind")=="original_graphic" for src in sources))
         (folder/"plan.json").write_text(json.dumps({"scenes":scenes,"sources":sources},ensure_ascii=False),encoding="utf-8")
         stage="rendering"
         update(job,progress=55,stage=stage)
@@ -267,12 +302,12 @@ const csrf="__MODREK_CSRF_TOKEN__", $=s=>document.getElementById(s);let busy=fal
 const labels={planning:"كتابة السيناريو",voice:"توليد صوت Fenrir",photos:"جلب الصور",rendering:"المونتاج والتحريك",done:"الفيديو جاهز"};
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 function lock(v){busy=v;$("go").disabled=v}
-async function req(url,opts={}){const r=await fetch(url,{...opts,cache:"no-store",credentials:"same-origin",headers:{"Content-Type":"application/json","X-MODREK-CSRF":csrf}});const d=await r.json();if(!r.ok)throw Error(d.error||"HTTP "+r.status);return d}
+async function req(url,opts={}){const r=await fetch(url,{...opts,cache:"no-store",credentials:"same-origin",headers:{"Content-Type":"application/json","X-MODREK-CSRF":csrf}});const d=await r.json();if(!r.ok){const e=Error(d.error||"HTTP "+r.status);e.status=r.status;throw e}return d}
 function show(s){$("status").hidden=false;$("msg").textContent=s}
-async function follow(id){lock(true);try{for(let i=0;i<360;i++){let d;try{d=await req("/motion/jobs/"+id)}catch(e){if(i>5)throw e;show("إعادة الاتصال…");await pause(4000);continue}
+async function follow(id){lock(true);try{for(let i=0;i<360;i++){let d;try{d=await req("/motion/jobs/"+id)}catch(e){if(e.status===404){localStorage.removeItem("watadMotionJob");throw e}if(i>5)throw e;show("إعادة الاتصال…");await pause(4000);continue}
 $("progress").value=d.progress||0;show((labels[d.stage]||d.stage)+" — "+d.progress+"%");
 if(d.state===-1)throw Error(d.error||"فشل الإنتاج");
-if(d.state===1){$("video").src=d.video;$("download").href=d.video;$("sources").href="/motion/files/"+id+"/plan.json";$("result").hidden=false;return}
+if(d.state===1){$("video").src=d.video;$("download").href=d.video;$("sources").href="/motion/files/"+id+"/plan.json";$("result").hidden=false;if(d.graphic_scenes)show("الفيديو جاهز — "+d.graphic_scenes+" مشهد برسوم بديلة");return}
 await pause(4000)}show("المهمة مستمرة؛ حدّث الصفحة لمتابعتها.")}catch(e){show(e.message)}finally{lock(false)}}
 $("form").onsubmit=async e=>{e.preventDefault();if(busy)return;lock(true);$("result").hidden=true;$("progress").value=0;show("بدء الإنتاج…");try{let d=await req("/motion/jobs",{method:"POST",body:JSON.stringify({topic:$("topic").value.trim()})});localStorage.setItem("watadMotionJob",d.id);await follow(d.id)}catch(e){show(e.message);lock(false)}};
 let last=localStorage.getItem("watadMotionJob");if(last)follow(last);
