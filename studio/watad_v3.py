@@ -247,8 +247,8 @@ def plan(topic):
         "Use ONLY the supplied local asset IDs and icon names. "
         "When a suitable photo is unavailable, use the literal asset_id graphic and choose a relevant icon for an original vector illustration. Never use irrelevant images. Photos are optional for explainers; real evidence is mandatory for claims of real tests. "
         "Otherwise return one JSON object {\"scenes\":[five objects]}; each object has asset_id,icon,layout,headline,caption,narration. "
-        "Use each layout cover,cutout,diagram,split,poster once. Headline 2-5 Arabic words; caption 3-8 Arabic words; narration 8-14 Iraqi Arabic words, one continuous factual story with a strong hook. "
-        "Choose images by concrete semantic relevance, not generic technology. Prefer high-resolution photos. No production instructions in narration. "
+        "Use each layout cover,cutout,diagram,split,poster once. Headline 2-5 Arabic words; caption 3-8 Arabic words; narration 8-14 Iraqi Arabic words, one continuous factual story with a strong hook. If the brief asks for a specific number of tips or use cases, deliver exactly that number; remaining scenes serve as hook, examples, or conclusion, not extra numbered tips. "
+        "Choose images by concrete semantic relevance, not generic technology. Prefer high-resolution photos where available; for software explainers choose a specific icon that depicts the actual action, not a generic AI or geometric symbol. Do not select a generic icon if a more precise installed icon exists. No production instructions in narration. "
         "Local catalog: "+json.dumps(asset_list,ensure_ascii=False)+"; icons: "+",".join(icons))
     data=request_storyboard(system,topic)
     if data.get("needs_verification") is not False: raise RuntimeError("الخبر يحتاج تحقق من مصدر رسمي قبل إنتاجه؛ ما راح ننشر خبر غير متحقق.")
@@ -281,7 +281,53 @@ def prepare_visuals(scenes,folder):
         if start<0 or end<0: raise RuntimeError("Invalid local SVG icon")
         inner=icon[icon.index(">",start)+1:end]
         path=folder/f"graphic-{i}.svg"
-        svg='<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1080" viewBox="0 0 1080 1080"><defs><radialGradient id="b"><stop stop-color="#35565d"/><stop offset="1" stop-color="#14252e"/></radialGradient><pattern id="g" width="70" height="70" patternUnits="userSpaceOnUse"><path d="M70 0H0V70" fill="none" stroke="#85cbbb" stroke-opacity=".18"/></pattern></defs><rect width="1080" height="1080" fill="url(#b)"/><rect width="1080" height="1080" fill="url(#g)"/><circle cx="540" cy="540" r="410" fill="none" stroke="#71ccbb" stroke-width="2" stroke-dasharray="14 18"/><circle cx="540" cy="540" r="345" fill="#193b42" stroke="#71ccbb" stroke-width="3"/><g transform="translate(300 300) scale(20)" fill="none" stroke="#f7e8c7" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round">'+inner+'</g><path d="M110 900H400M680 180H970" stroke="#e9ac67" stroke-width="8" stroke-linecap="round"/></svg>'
+        # A semantic illustration, not the same generic concentric circle for every idea.
+        name=s["icon"]
+        def symbol(x,y,scale,color="#f7e8c7"):
+            return f'<g transform="translate({x} {y}) scale({scale})" fill="none" stroke="{color}" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">{inner}</g>'
+        def rect(x,y,w,h,fill,rx=24):
+            return f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{rx}" fill="{fill}"/>'
+        def lines(x,y,width,number=3):
+            return "".join(rect(x,y+j*45,int(width*(1 if j%2==0 else .72)),13,"#779ba1",6) for j in range(number))
+        paper="#f3eee2"; ink="#20383f"; accent="#71ccbb"; gold="#e9ac67"
+        base='<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1080" viewBox="0 0 1080 1080"><defs><radialGradient id="b"><stop stop-color="#35565d"/><stop offset="1" stop-color="#14252e"/></radialGradient><pattern id="g" width="70" height="70" patternUnits="userSpaceOnUse"><path d="M70 0H0V70" fill="none" stroke="#85cbbb" stroke-opacity=".13"/></pattern></defs><rect width="1080" height="1080" fill="url(#b)"/><rect width="1080" height="1080" fill="url(#g)"/>'
+        if any(t in name for t in ("file","pen","book","notebook","mail","document","clipboard","list")):
+            body=rect(175,105,650,855,"#0c2028",30)+rect(208,80,650,855,paper,30)
+            body+=rect(265,143,535,90,ink)+lines(278,302,460,8)
+            body+=rect(620,650,320,265,ink,35)+symbol(671,685,8,accent)
+            body+=rect(280,780,230,22,gold,10)
+        elif any(t in name for t in ("message","bot","languages","speech","mic","audio","text","brain")):
+            body=rect(150,115,780,850,paper,55)+rect(185,150,710,110,ink)
+            body+=rect(240,330,510,140,"#d3e4df",35)+lines(280,367,400,2)
+            body+=rect(320,510,510,150,"#31585d",35)+lines(370,550,385,2)
+            body+=rect(240,730,400,130,"#d3e4df",35)+lines(280,770,300,2)
+            body+=rect(700,690,200,200,ink,95)+symbol(727,716,6,accent)
+        elif any(t in name for t in ("calendar","clock","alarm","timer","check","task")):
+            body=rect(125,160,830,750,paper,45)+rect(125,160,830,145,accent,40)
+            for row in range(4):
+                for col in range(5):
+                    x=180+col*152;y=355+row*126
+                    body+=rect(x,y,106,87,ink if (row,col) in ((1,1),(2,3)) else "#d5ded8",18)
+            body+=rect(670,695,245,245,ink,50)+symbol(705,730,7,accent)
+        elif any(t in name for t in ("camera","image","video","photo","palette","brush","paint")):
+            body=rect(130,160,820,690,paper,45)+rect(170,205,740,510,"#406c73",22)
+            body+='<path d="M170 690L370 410L520 590L675 365L910 690Z" fill="#a4c8be"/><circle cx="780" cy="325" r="62" fill="#e9ac67"/>'
+            body+=rect(625,640,310,280,ink,40)+symbol(670,675,9,accent)
+        elif any(t in name for t in ("code","terminal","cpu","server","monitor","laptop","database","search","network","workflow")):
+            body=rect(105,160,870,700,"#0c2028",45)+rect(145,200,790,540,ink,30)
+            body+=rect(180,235,720,50,"#42686d",12)+lines(190,340,460,6)
+            body+=rect(660,350,200,200,"#31585d",30)+symbol(690,380,6,accent)
+            body+=rect(445,860,190,55,paper,10)+rect(330,915,420,25,accent,12)
+        elif any(t in name for t in ("phone","smartphone","tablet","wifi","home","house","lock","shield")):
+            body=rect(235,70,610,940,"#0c2028",65)+rect(268,107,544,865,paper,45)
+            body+=rect(315,210,450,330,ink,40)+symbol(390,230,12,accent)
+            for j in range(3):
+                body+=rect(320,590+j*106,440,76,"#d3e4df",22)+rect(665,610+j*106,65,36,accent,18)
+        else:
+            body=rect(200,240,680,600,paper,55)+rect(285,325,510,360,ink,40)+symbol(380,375,13,accent)
+            body+=rect(120,150,175,115,accent)+rect(785,810,175,115,gold)
+            body+=lines(310,735,420,1)
+        svg=base+body+"</svg>"
         path.write_text(svg,encoding="utf-8");paths.append(path)
     return paths
 
@@ -356,7 +402,7 @@ def review(video,topic,scenes):
            "Return JSON {criteria:{criterion:{score:number_or_null,evidence:string,timestamps:[string]}},verdict:string}. Every criterion must be supplied; scores 0-10. "
            "Use these exact criteria: "+",".join(CRITERIA)+". Topic: "+topic+"; intended narration: "+" ".join(s["narration"] for s in scenes))
         from time import sleep
-        preferred=os.environ.get("GEMINI_REVIEW_MODEL","gemini-4-hydrogen").strip()
+        preferred=os.environ.get("GEMINI_REVIEW_MODEL","gemini-3.5-flash-lite").strip()
         if preferred not in ("gemini-4-hydrogen","gemini-3.8-flash","gemini-3.6-flash","gemini-3.5-flash-lite"):
             raise RuntimeError("Unsupported Gemini review model")
         models=list(dict.fromkeys([preferred,"gemini-3.5-flash-lite","gemini-4-hydrogen","gemini-3.8-flash"]))
@@ -469,8 +515,11 @@ def self_test():
     with tempfile.TemporaryDirectory() as tmp:
         p=Path(tmp);img=Image.new("RGB",(1000,1000),"#4b6262");ImageDraw.Draw(img).ellipse((200,200,800,800),fill="#f3d39e");img.save(p/"photo.jpg")
         subprocess.run(["ffmpeg","-y","-v","error","-f","lavfi","-i","sine=frequency=500:sample_rate=24000","-t","1",str(p/"audio.wav")],check=True)
-        s={"layout":"cover","headline":"مستقبل التقنية","caption":"اختبار التحريك والخط","narration":"هذا اختبار","icon":"cpu"}
-        render([s],[p/"photo.jpg"],p/"audio.wav",1,p/"test.mp4")
+        test_scenes=[{"layout":layout,"headline":"مستقبل التقنية","caption":"اختبار التحريك والخط","narration":"هذا اختبار","icon":icon,"asset_id":"graphic"} for layout,icon in zip(LAYOUTS,("cpu","file-text","calendar","message-circle","smartphone"))]
+        # Exercise all five layouts and semantic SVG branches with a synthetic audio fixture.
+        subprocess.run(["ffmpeg","-y","-v","error","-f","lavfi","-i","sine=frequency=500:sample_rate=24000","-t","5",str(p/"audio.wav")],check=True)
+        visuals=prepare_visuals(test_scenes,p)
+        render(test_scenes,visuals,p/"audio.wav",5,p/"test.mp4")
         report=audit(p/"test.mp4")
         if report["errors"]: raise RuntimeError(str(report["errors"]))
         print("WATAD V3 SELF TEST OK: native 1080x1920, 30fps; GSAP + Three.js + Arabic font")
