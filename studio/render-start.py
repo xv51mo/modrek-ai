@@ -69,6 +69,12 @@ async def app(scope, receive, send):
             return await Response("Forbidden origin", status_code=403)(scope, receive, send)
         if not hmac.compare_digest(headers.get("x-modrek-csrf", "").encode(), csrf_token.encode()):
             return await Response("Invalid CSRF token; reload the studio", status_code=403)(scope, receive, send)
+    if path == "/motion" or path.startswith("/motion/"):
+        try:
+            from watad_motion import route
+        except ImportError:
+            return await Response("Motion dependencies missing", status_code=503)(scope, receive, send)
+        return await route(scope, receive, send, csrf_token)
     if path == "/" and method in ("GET", "HEAD"):
         html = Path("/opt/modrek/index.html").read_text(encoding="utf-8").replace("__MODREK_CSRF_TOKEN__", csrf_token)
         html = html.replace("video_source:'pixabay'", "video_source:'" + source + "'").replace("لقطات Pixabay", "لقطات " + ("Pixabay" if source == "pixabay" else "Pexels"))
