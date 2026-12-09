@@ -6,9 +6,12 @@ if [ -z "${CODESPACE_NAME:-}" ] || [ -z "${GITHUB_CODESPACES_PORT_FORWARDING_DOM
   exit 0
 fi
 missing=""
-for name in GROQ_API_KEY PEXELS_API_KEY MODREK_PASSWORD; do
+for name in GROQ_API_KEY MODREK_PASSWORD; do
   if [ -z "${!name:-}" ]; then missing="$missing $name"; fi
 done
+if [ -z "${PIXABAY_API_KEY:-}" ] && [ -z "${PEXELS_API_KEY:-}" ]; then
+  missing="$missing PIXABAY_API_KEY (or PEXELS_API_KEY)"
+fi
 if [ -n "$missing" ]; then
   echo "Missing Codespaces secrets:$missing"
   echo "Add them at https://github.com/settings/codespaces, stop and restart your codespace."
