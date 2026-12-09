@@ -1,0 +1,13 @@
+{$MODREK_DOMAIN} {
+  basic_auth {
+    modrek {$MODREK_PASSWORD_HASH}
+  }
+  @engine path /api/v1/videos /api/v1/tasks /api/v1/tasks/* /tasks/*
+  handle @engine {
+    reverse_proxy engine:8080
+  }
+  handle {
+    root * /srv
+    file_server
+  }
+}
