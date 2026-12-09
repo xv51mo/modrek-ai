@@ -356,32 +356,39 @@ def review(video,topic,scenes):
            "Return JSON {criteria:{criterion:{score:number_or_null,evidence:string,timestamps:[string]}},verdict:string}. Every criterion must be supplied; scores 0-10. "
            "Use these exact criteria: "+",".join(CRITERIA)+". Topic: "+topic+"; intended narration: "+" ".join(s["narration"] for s in scenes))
         from time import sleep
-        model=os.environ.get("GEMINI_REVIEW_MODEL","gemini-3.8-flash").strip()
-        if not re.fullmatch(r"gemini-[a-z0-9.-]+",model): raise RuntimeError("Invalid Gemini review model")
+        preferred=os.environ.get("GEMINI_REVIEW_MODEL","gemini-4-hydrogen").strip()
+        if preferred not in ("gemini-4-hydrogen","gemini-3.8-flash","gemini-3.6-flash"):
+            raise RuntimeError("Unsupported Gemini review model")
+        models=list(dict.fromkeys([preferred,"gemini-4-hydrogen","gemini-3.8-flash"]))
         payload={"contents":[{"parts":[{"inlineData":{"mimeType":"video/mp4","data":base64.b64encode(raw).decode()}},{"text":instruction}]}],
                  "generationConfig":{"responseMimeType":"application/json","maxOutputTokens":8192}}
         scores=None
         reason="Visual review unavailable"
-        for attempt in range(3):
+        attempts=[]
+        for model in models:
             try:
                 r=requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                     headers={"x-goog-api-key":os.environ["GEMINI_API_KEY"]},json=payload,timeout=(20,180))
+                attempts.append({"model":model,"http":r.status_code})
                 if not r.ok:
                     reason=f"Gemini review HTTP {r.status_code}"
-                    if r.status_code not in (408,500,502,503,504): break
+                    # Do not retry authentication, permission or quota failures.
+                    if r.status_code not in (404,408,500,502,503,504): break
                 else:
                     parts=r.json()["candidates"][0]["content"]["parts"]
                     result=json.loads("".join(p.get("text","") for p in parts if not p.get("thought")))
                     scores=result.get("criteria")
                     if not isinstance(scores,dict) or not scores: raise ValueError()
+                    # A real returned review is authoritative, even if every score is low.
                     break
             except (requests.RequestException,KeyError,ValueError,IndexError,TypeError):
                 scores=None
                 reason="Visual review unavailable or invalid"
-            if attempt<2:
-                sleep(2**(attempt+1)+random.random())
+                attempts.append({"model":model,"error":"connection or invalid response"})
+            if model!=models[-1]:
+                sleep(3+random.random())
         if scores is None:
-            return {"pass":False,"review_status":"unavailable","technical":report,"reason":reason,"criteria":{},"review_model":model}
+            return {"pass":False,"review_status":"unavailable","technical":report,"reason":reason,"criteria":{},"review_model":model,"review_attempts":attempts}
         clean={};failed=[]
         for k in CRITERIA:
             item=scores.get(k)
@@ -391,7 +398,7 @@ def review(video,topic,scenes):
             evidence=isinstance(ev,str) and bool(ev.strip()) and isinstance(ts,list) and bool(ts) and all(isinstance(t,str) and t.strip() for t in ts)
             clean[k]={"score":score if valid else None,"evidence":ev[:1000] if isinstance(ev,str) else "Not assessed","timestamps":ts[:8] if isinstance(ts,list) else []}
             if not valid or score<9 or not evidence: failed.append(k)
-        return {"pass":not failed,"review_status":"passed" if not failed else "rejected","review_model":model,"criteria":clean,"failed":failed,"technical":report,"reason":"Below 9 or missing evidence" if failed else "Passed automated review only","method":"Gemini sampled video/audio review; not human approval or a guarantee"}
+        return {"pass":not failed,"review_status":"passed" if not failed else "rejected","review_model":model,"review_attempts":attempts,"criteria":clean,"failed":failed,"technical":report,"reason":"Below 9 or missing evidence" if failed else "Passed automated review only","method":"Gemini sampled video/audio review; not human approval or a guarantee"}
 
 def produce(topic,folder,notify):
     folder=Path(folder);folder.mkdir(parents=True,exist_ok=True)
@@ -434,7 +441,7 @@ def retry_latest_review(topic=None):
     tmp.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     tmp.replace(folder/"review.json")
     if report.get("pass") is True: draft.replace(folder/"final.mp4")
-    print(json.dumps({"status":report.get("review_status","rejected"),"reason":report.get("reason"),"criteria":report.get("criteria")},ensure_ascii=False,indent=2),flush=True)
+    print(json.dumps({"status":report.get("review_status","rejected"),"reason":report.get("reason"),"model":report.get("review_model"),"attempts":report.get("review_attempts"),"criteria":report.get("criteria")},ensure_ascii=False,indent=2),flush=True)
     host=os.environ.get("CODESPACE_NAME","")+"-8080."+os.environ.get("GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN","app.github.dev")
     print("REVIEW LINK: https://"+host+"/motion?job="+folder.name,flush=True)
 
