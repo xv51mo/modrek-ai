@@ -1,7 +1,7 @@
 """Render hobby deployment, guarded same-origin access."""
 import os, json, base64, hmac
 from pathlib import Path
-from starlette.responses import Response, FileResponse
+from starlette.responses import Response, HTMLResponse
 from starlette.datastructures import Headers
 
 def required(name):
@@ -11,7 +11,11 @@ def required(name):
     return value
 
 groq_key = required("GROQ_API_KEY")
-pexels_key = required("PEXELS_API_KEY")
+pixabay_key = os.environ.get("PIXABAY_API_KEY", "").strip()
+pexels_key = os.environ.get("PEXELS_API_KEY", "").strip()
+if not (pixabay_key or pexels_key):
+    raise SystemExit("Missing PIXABAY_API_KEY or PEXELS_API_KEY")
+source = "pixabay" if pixabay_key else "pexels"
 password = required("MODREK_PASSWORD")
 if len(password) < 12:
     raise SystemExit("MODREK_PASSWORD must contain at least 12 characters")
@@ -25,7 +29,9 @@ config.write_text("\n".join([
     'llm_provider = "groq"', 'groq_api_key = ' + q(groq_key),
     'groq_base_url = "https://api.groq.com/openai/v1"',
     'groq_model_name = ' + q(model),
-    'video_source = "pexels"', 'pexels_api_keys = [' + q(pexels_key) + ']',
+    'video_source = ' + q(source),
+    'pixabay_api_keys = ' + q([pixabay_key] if pixabay_key else []),
+    'pexels_api_keys = ' + q([pexels_key] if pexels_key else []),
     'max_concurrent_tasks = 1', 'max_queued_tasks = 1',
     'enable_redis = false', 'tls_verify = true', 'endpoint = ""',
     '[ui]', 'language = "en"', ''
@@ -54,7 +60,9 @@ async def app(scope, receive, send):
     if method not in ("GET", "HEAD") and headers.get("origin") not in (None, origin):
         return await Response("Forbidden origin", status_code=403)(scope, receive, send)
     if path == "/" and method in ("GET", "HEAD"):
-        return await FileResponse("/opt/modrek/index.html", headers={"Cache-Control":"no-store"})(scope, receive, send)
+        html = Path("/opt/modrek/index.html").read_text(encoding="utf-8")
+        html = html.replace("video_source:'pixabay'", "video_source:'" + source + "'").replace("لقطات Pixabay", "لقطات " + ("Pixabay" if source == "pixabay" else "Pexels"))
+        return await HTMLResponse(html, headers={"Cache-Control":"no-store"})(scope, receive, send)
     if (path == "/api/v1/videos" and method == "POST") or (method in ("GET","HEAD") and (path == "/api/v1/tasks" or path.startswith("/api/v1/tasks/") or path.startswith("/tasks/"))):
         return await engine(scope, receive, send)
     return await Response("Not found", status_code=404)(scope, receive, send)
