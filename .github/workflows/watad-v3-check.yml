@@ -1,0 +1,50 @@
+name: WATAD V3 renderer smoke test
+on:
+  push:
+    paths:
+      - 'studio/watad_v3.py'
+      - 'studio/watad-v3-render.html'
+      - 'studio/install-watad-v3.sh'
+      - 'studio/quality_gate.py'
+      - '.github/workflows/watad-v3-check.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install isolated dependencies (no keys, no AI calls)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          R="$HOME/.cache/watad-v3"
+          mkdir -p "$R"
+          npm install --prefix "$R" --save-exact --ignore-scripts --no-audit --no-fund gsap@3.13.0 three@0.180.0 lucide-static@0.468.0 @fontsource/ibm-plex-sans-arabic@5 @fontsource/cairo@5
+          python -m pip install requests Pillow
+          python -m pip install --target "$R/python" playwright==1.51.0
+          PYTHONPATH="$R/python" python -m playwright install --with-deps chromium
+      - name: Native 1080p render and full decode
+        run: |
+          python -m py_compile studio/watad_v3.py studio/watad_motion.py studio/quality_gate.py
+          python studio/watad_v3.py --self-test
+      - name: Verify evidence gate rejects missing review and sub-nine scores
+        run: |
+          PYTHONPATH=studio python - <<'PY'
+          from quality_gate import check_review, CRITERIA
+          report={"sha256":"test"}
+          assert check_review(None,report)
+          review={"sha256":"test","reviewer":"test fixture","watched_full_video":True,"listened_full_audio":True,"compared_references":True,"criteria":{k:{"score":9,"evidence":"test fixture","timestamps":["00:01"]} for k in CRITERIA}}
+          assert not check_review(review,report)
+          review["criteria"]["motion"]["score"]=8
+          assert check_review(review,report)
+          print("QUALITY GATE TEST OK")
+          PY
