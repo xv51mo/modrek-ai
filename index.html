@@ -168,6 +168,24 @@ canvas#reelCanvas { width: 100%; height: 100%; display: block; }
     progressMsg.classList.remove('hidden');
   }
 
+  const audioGraphs = new WeakMap();
+  let audioContext, exporting = false;
+  async function apiError(res, label) {
+    let detail = '';
+    try { detail = (await res.json()).error?.message || ''; } catch (_) {}
+    return new Error(label + ' (' + res.status + ')' + (detail ? ': ' + detail : ''));
+  }
+  function mediaReady(el, event, timeout = 20000) {
+    if ((event === 'loadedmetadata' && el.readyState >= 1) || (event === 'loadeddata' && el.readyState >= 2)) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const clean = () => { clearTimeout(timer); el.removeEventListener(event, ok); el.removeEventListener('error', fail); };
+      const ok = () => { clean(); resolve(); };
+      const fail = () => { clean(); reject(new Error('تعذر تحميل ملف الوسائط')); };
+      const timer = setTimeout(fail, timeout);
+      el.addEventListener(event, ok, { once: true });
+      el.addEventListener('error', fail, { once: true });
+    });
+  }
   // Persist API key in localStorage
   const savedKey = localStorage.getItem('modrek_gemini_key') || '';
   if (savedKey) { apiKeyInput.value = savedKey; keyStatus.textContent = 'محفوظ محلياً'; }
@@ -224,7 +242,7 @@ canvas#reelCanvas { width: 100%; height: 100%; display: block; }
         generationConfig: { responseMimeType: 'application/json' }
       })
     });
-    if (!res.ok) throw new Error('Gemini Script HTTP ' + res.status);
+    if (!res.ok) throw await apiError(res, 'Gemini Script');
     const data = await res.json();
     return JSON.parse(data.candidates[0].content.parts[0].text);
   }
@@ -241,7 +259,7 @@ canvas#reelCanvas { width: 100%; height: 100%; display: block; }
         }
       })
     });
-    if (!res.ok) throw new Error('Fenrir TTS HTTP ' + res.status);
+    if (!res.ok) throw await apiError(res, 'Fenrir TTS');
     const data = await res.json();
     const b64 = data.candidates[0].content.parts[0].inlineData.data;
     return pcmToWavUrl(b64, 24000);
@@ -253,12 +271,14 @@ canvas#reelCanvas { width: 100%; height: 100%; display: block; }
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ instances: [{ prompt: promptText }], parameters: { sampleCount: 1, aspectRatio: '9:16' } })
     });
-    if (!res.ok) throw new Error('Imagen HTTP ' + res.status);
+    if (!res.ok) throw await apiError(res, 'Imagen');
     const data = await res.json();
     const b64 = data.predictions[0].bytesBase64Encoded;
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       const img = new Image();
-      img.onload = () => resolve(img);
+      const timer = setTimeout(() => reject(new Error('انتهت مهلة تحميل الصورة')), 20000);
+      img.onload = () => { clearTimeout(timer); resolve(img); };
+      img.onerror = () => { clearTimeout(timer); reject(new Error('تعذر تحميل الصورة')); };
       img.src = 'data:image/png;base64,' + b64;
     });
   }
@@ -269,22 +289,25 @@ canvas#reelCanvas { width: 100%; height: 100%; display: block; }
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
       body: JSON.stringify({ instances: [{ prompt: veoPrompt }], parameters: { aspectRatio: '9:16', sampleCount: 1 } })
     });
-    if (!startRes.ok) throw new Error('Veo HTTP ' + startRes.status);
+    if (!startRes.ok) throw await apiError(startRes, 'Veo');
     const op = await startRes.json();
     const opName = op.name;
     for (let i = 0; i < 30; i++) {
       await new Promise(r => setTimeout(r, 6000));
       const pollRes = await fetch(`${BASE}/${opName}`, { headers: { 'x-goog-api-key': key } });
+      if (!pollRes.ok) throw await apiError(pollRes, 'Veo status');
       const status = await pollRes.json();
+      if (status.error) throw new Error(status.error.message || 'Veo generation failed');
       if (status.done) {
         const uri = status.response?.generateVideoResponse?.generatedSamples?.[0]?.video?.uri;
         if (!uri) throw new Error('No video URI');
         const vidRes = await fetch(uri, { headers: { 'x-goog-api-key': key } });
+        if (!vidRes.ok) throw await apiError(vidRes, 'Veo download');
         const blob = await vidRes.blob();
         const vid = document.createElement('video');
         vid.src = URL.createObjectURL(blob);
         vid.loop = true; vid.muted = true; vid.playsInline = true;
-        await vid.play().catch(() => {});
+        await mediaReady(vid, 'loadeddata');
         return vid;
       }
     }
@@ -297,19 +320,24 @@ canvas#reelCanvas { width: 100%; height: 100%; display: block; }
     if (!key) { showToast('أدخل مفتاح Gemini API أولاً'); return; }
     if (!topic) { showToast('اكتب الموضوع أو البرومبت'); return; }
 
+    if (exporting || btnGenerate.disabled) return;
+    stopPlay();
+    btnGenerate.disabled = true; btnExport.disabled = true; btnPlay.disabled = true;
+    downloadLink.classList.add('hidden');
     try {
       setProgress('1/3: جاري التفكير والتحليل وكتابة المشاهد...');
       const plan = await generateScriptAndPrompts(key, topic, dialectSelect.value);
+      if (!Array.isArray(plan.scenes) || !plan.scenes.length || plan.scenes.some(s => !s.narration || !s.image_prompt)) throw new Error('استجابة خطة المشاهد غير مكتملة');
       state.scenes = plan.scenes;
       reasoningBox.textContent = plan.reasoning;
-      scenesList.innerHTML = plan.scenes.map((s, i) => `<div class="elevated p-2">${i + 1}. ${s.narration}</div>`).join('');
+      scenesList.replaceChildren(...plan.scenes.map((scene, i) => { const div = document.createElement('div'); div.className = 'elevated p-2'; div.textContent = (i + 1) + '. ' + scene.narration; return div; }));
 
       setProgress('2/3: جاري توليد صوت Fenrir العراقي...');
       const fullText = plan.scenes.map(s => s.narration).join(' ');
       const wavUrl = await generateFenrirAudio(key, fullText);
       if (state.audioEl) state.audioEl.pause();
       state.audioEl = new Audio(wavUrl);
-      await new Promise(r => state.audioEl.addEventListener('loadedmetadata', r, { once: true }));
+      await mediaReady(state.audioEl, 'loadedmetadata');
       if (isFinite(state.audioEl.duration)) state.duration = state.audioEl.duration;
 
       state.videoEl = null;
@@ -328,10 +356,12 @@ canvas#reelCanvas { width: 100%; height: 100%; display: block; }
       }
 
       state.currentTime = 0;
-      startPlay();
-      setProgress('اكتمل الإنتاج! جاهز للمعاينة والتصدير.');
+      drawFrame();
+      setProgress('اكتمل الإنتاج! اضغط تشغيل للمعاينة أو تصدير لحفظ الفيديو.');
     } catch (err) {
       setProgress('خطأ: ' + err.message);
+    } finally {
+      btnGenerate.disabled = false; btnExport.disabled = false; btnPlay.disabled = false;
     }
   });
 
@@ -396,9 +426,11 @@ canvas#reelCanvas { width: 100%; height: 100%; display: block; }
   }
 
   function startPlay() {
+    if (state.isPlaying) stopPlay();
+    if (state.currentTime >= state.duration) state.currentTime = 0;
     state.isPlaying = true; state.lastTs = 0;
-    if (state.audioEl) { state.audioEl.currentTime = state.currentTime; state.audioEl.play().catch(() => {}); }
-    if (state.videoEl) state.videoEl.play().catch(() => {});
+    if (state.audioEl) { state.audioEl.currentTime = state.currentTime; state.audioEl.play().catch(() => { stopPlay(); showToast('اضغط تشغيل مجددًا للسماح بالصوت'); }); }
+    if (state.videoEl) { if (Number.isFinite(state.videoEl.duration) && state.videoEl.duration > 0) state.videoEl.currentTime = state.currentTime % state.videoEl.duration; state.videoEl.play().catch(() => {}); }
     state.rafId = requestAnimationFrame(tick);
   }
   function stopPlay() {
@@ -410,36 +442,51 @@ canvas#reelCanvas { width: 100%; height: 100%; display: block; }
 
   btnPlay.addEventListener('click', () => state.isPlaying ? stopPlay() : startPlay());
 
-  btnExport.addEventListener('click', () => {
-    const stream = canvas.captureStream(30);
-    let combined = stream;
-    if (state.audioEl) {
-      const ac = new (window.AudioContext || window.webkitAudioContext)();
-      const dest = ac.createMediaStreamDestination();
-      const src = ac.createMediaElementSource(state.audioEl);
-      src.connect(dest); src.connect(ac.destination);
-      combined = new MediaStream([...stream.getVideoTracks(), ...dest.stream.getAudioTracks()]);
-    }
-    const chunks = [];
-    const mime = MediaRecorder.isTypeSupported('video/mp4') ? 'video/mp4' : 'video/webm';
-    const rec = new MediaRecorder(combined, { mimeType: mime, videoBitsPerSecond: 8000000 });
-    rec.ondataavailable = e => { if (e.data.size > 0) chunks.push(e.data); };
-    rec.onstop = () => {
-      const blob = new Blob(chunks, { type: mime });
-      downloadLink.href = URL.createObjectURL(blob);
-      downloadLink.download = `modrek.${mime.includes('mp4') ? 'mp4' : 'webm'}`;
-      downloadLink.classList.remove('hidden');
-      showToast('تم تجهيز الفيديو للتحميل!');
+  btnExport.addEventListener('click', async () => {
+    if (exporting || btnGenerate.disabled) return;
+    if (!state.images.length && !state.videoEl) { showToast('ولّد الفيديو أولاً'); return; }
+    if (!canvas.captureStream || !window.MediaRecorder) { showToast('التصدير غير مدعوم في هذا المتصفح. افتح الموقع في Safari حديث أو Chrome.'); return; }
+    exporting = true; btnExport.disabled = true; btnGenerate.disabled = true; btnPlay.disabled = true;
+    let stream, dest, graph, timer, recorder;
+    const finish = () => {
+      clearInterval(timer); stopPlay();
+      if (graph && dest) { try { graph.disconnect(dest); } catch (_) {} }
+      if (stream) stream.getTracks().forEach(t => t.stop());
+      if (dest) dest.stream.getTracks().forEach(t => t.stop());
+      exporting = false; btnExport.disabled = false; btnGenerate.disabled = false; btnPlay.disabled = false;
     };
-    rec.start();
-    state.currentTime = 0;
-    startPlay();
-    const timer = setInterval(() => {
-      if (!state.isPlaying || state.currentTime >= state.duration) {
-        clearInterval(timer);
-        if (rec.state === 'recording') rec.stop();
+    try {
+      stopPlay(); state.currentTime = 0; drawFrame();
+      if (state.audioEl) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) throw new Error('معالجة الصوت غير مدعومة في المتصفح');
+        audioContext ||= new AC();
+        await audioContext.resume();
+        graph = audioGraphs.get(state.audioEl);
+        if (!graph) { graph = audioContext.createMediaElementSource(state.audioEl); graph.connect(audioContext.destination); audioGraphs.set(state.audioEl, graph); }
+        dest = audioContext.createMediaStreamDestination(); graph.connect(dest);
       }
-    }, 200);
+      stream = canvas.captureStream(30);
+      const combined = new MediaStream([...stream.getVideoTracks(), ...(dest ? dest.stream.getAudioTracks() : [])]);
+      const mime = ['video/mp4','video/webm;codecs=vp8,opus','video/webm'].find(t => MediaRecorder.isTypeSupported(t));
+      recorder = new MediaRecorder(combined, mime ? { mimeType: mime, videoBitsPerSecond: 6000000 } : {});
+      const chunks = [];
+      recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+      recorder.onerror = () => { finish(); setProgress('تعذر تسجيل الفيديو على هذا المتصفح'); };
+      recorder.onstop = () => {
+        const type = recorder.mimeType || mime || 'video/webm';
+        const blob = new Blob(chunks, { type }); finish();
+        if (!blob.size) { setProgress('فشل التصدير: ملف فارغ'); return; }
+        if (downloadLink.href.startsWith('blob:')) URL.revokeObjectURL(downloadLink.href);
+        downloadLink.href = URL.createObjectURL(blob);
+        downloadLink.download = 'modrek.' + (type.includes('mp4') ? 'mp4' : 'webm');
+        downloadLink.classList.remove('hidden');
+        setProgress('تم تجهيز الفيديو للتحميل.');
+      };
+      recorder.start(1000); startPlay();
+      setProgress('جاري تسجيل الفيديو. أبقِ الصفحة مفتوحة.');
+      timer = setInterval(() => { if (!state.isPlaying && recorder.state === 'recording') recorder.stop(); }, 200);
+    } catch (err) { finish(); setProgress('خطأ في التصدير: ' + err.message); }
   });
 
   drawFrame();
