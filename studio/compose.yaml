@@ -1,0 +1,28 @@
+services:
+  engine:
+    image: ghcr.io/harry0703/moneyprinterturbo:latest
+    command: ["python3", "main.py"]
+    volumes:
+      - ./config.toml:/MoneyPrinterTurbo/config.toml:ro
+      - engine-data:/MoneyPrinterTurbo/storage
+    restart: unless-stopped
+  gateway:
+    image: caddy:2
+    environment:
+      MODREK_DOMAIN: ${MODREK_DOMAIN:?set domain}
+      MODREK_PASSWORD_HASH: ${MODREK_PASSWORD_HASH:?set bcrypt hash}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./index.html:/srv/index.html:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - engine
+    restart: unless-stopped
+volumes:
+  engine-data:
+  caddy-data:
+  caddy-config:
