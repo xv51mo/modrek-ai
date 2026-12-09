@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>مُدرك | MODREK — مولد الفيديوهات بالذكاء الاصطناعي</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&family=Tajawal:wght@700;800;900&display=swap" rel="stylesheet" />
+  <style>
+:root {
+  --bg-obsidian: #0F1419;
+  --bg-panel: #151C24;
+  --bg-elevated: #1C2632;
+  --border-steel: #283545;
+  --modrek-teal: #00C2A8;
+  --modrek-amber: #F4A261;
+  --modrek-white: #F5F7FA;
+}
+* { box-sizing: border-box; font-family: 'IBM Plex Sans Arabic', 'Tajawal', system-ui, sans-serif; }
+body {
+  background-color: var(--bg-obsidian);
+  color: var(--modrek-white);
+  margin: 0;
+  min-height: 100vh;
+  background-image:
+    linear-gradient(rgba(0, 194, 168, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 194, 168, 0.04) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+.panel { background: var(--bg-panel); border: 1px solid var(--border-steel); border-radius: 16px; }
+.elevated { background: var(--bg-elevated); border: 1px solid var(--border-steel); border-radius: 12px; }
+.phone-frame {
+  width: 100%; max-width: 340px; aspect-ratio: 9 / 16;
+  border: 3px solid #283545; border-radius: 26px; overflow: hidden;
+  background: #090D11; box-shadow: 0 24px 54px rgba(0,0,0,0.65);
+}
+canvas#reelCanvas { width: 100%; height: 100%; display: block; }
+
+</style>
+</head>
+<body class="p-4 md:p-6">
+  <div class="max-w-6xl mx-auto space-y-5">
+    <header class="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-800">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-teal-400/15 border border-teal-400/40 flex items-center justify-center text-teal-300 font-black">M</div>
+        <div>
+          <h1 class="text-xl font-black text-white">مُدرك | MODREK — مولد الريلز الذكي</h1>
+          <p class="text-xs text-slate-400">تفكير AI + توليد فيديو Veo / صور Imagen حسب الموضوع + صوت Fenrir</p>
+        </div>
+      </div>
+      <span class="px-3 py-1 rounded-full bg-teal-500/15 text-teal-300 border border-teal-500/30 text-xs font-bold" dir="ltr">@modrek.ai</span>
+    </header>
+
+    <div id="toast" class="hidden fixed bottom-5 left-5 z-50 px-4 py-3 rounded-xl bg-slate-900 border border-teal-400 text-teal-300 text-sm font-bold shadow-2xl"></div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div class="lg:col-span-7 space-y-4">
+        <!-- API Key (saved once in browser localStorage) -->
+        <section class="panel p-4 space-y-2 border-amber-500/30">
+          <div class="flex items-center justify-between">
+            <label for="apiKeyInput" class="text-xs font-extrabold text-amber-300">مفتاح Gemini API (يُحفظ في متصفحك فقط على GitHub Pages):</label>
+            <span id="keyStatus" class="text-[11px] text-slate-400">غير محفوظ</span>
+          </div>
+          <input id="apiKeyInput" type="password" class="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white" placeholder="AIzaSy..." dir="ltr" />
+        </section>
+
+        <!-- Prompt & Mode -->
+        <section class="panel p-4 space-y-3 border-teal-500/30">
+          <label for="topicInput" class="block text-sm font-extrabold text-white">اكتب الموضوع أو الأمر الكامل للفيديو:</label>
+          <textarea id="topicInput" rows="2" class="w-full rounded-xl bg-slate-900 border border-slate-700 p-3 text-sm text-white" placeholder="مثال: اشرح عن استخراج الذهب من الصخور بأسلوب وثائقي سينمائي..."></textarea>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <select id="visualEngine" class="rounded-xl bg-slate-900 border border-slate-700 p-2.5 text-xs text-white font-bold">
+              <option value="veo_then_imagen">فيديو AI حقيقي (Veo 3.1 -> Imagen)</option>
+              <option value="imagen_only">5 مشاهد AI متتابعة (Imagen 3)</option>
+            </select>
+            <select id="dialectSelect" class="rounded-xl bg-slate-900 border border-slate-700 p-2.5 text-xs text-white font-bold">
+              <option value="iraqi">اللهجة العراقية (Fenrir)</option>
+              <option value="gulf">الخليجية</option>
+              <option value="egyptian">المصرية</option>
+              <option value="msa">العربية الفصحى</option>
+            </select>
+            <label class="cursor-pointer rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 p-2.5 text-xs text-amber-300 font-bold text-center">
+              + أو ارفع صوت جاهز
+              <input id="audioUpload" type="file" accept="audio/*" class="hidden" />
+            </label>
+          </div>
+
+          <button id="btnGenerate" type="button" class="w-full py-3 rounded-xl bg-teal-400 hover:bg-teal-300 text-slate-950 font-black text-sm transition">
+            فكّر وأنتج الفيديو الآن
+          </button>
+          <div id="progressMsg" class="text-xs text-teal-300 font-bold hidden"></div>
+        </section>
+
+        <!-- Thinking Output -->
+        <section class="panel p-4 space-y-2">
+          <h2 class="text-xs font-black text-teal-300">التفكير والتحليل المولد للموضوع</h2>
+          <div id="reasoningBox" class="elevated p-3 text-xs text-slate-300 leading-relaxed">اكتب فكرة واضغط «فكّر وأنتج الفيديو الآن»...</div>
+          <div id="scenesList" class="space-y-1.5 text-xs text-slate-200"></div>
+        </section>
+
+        <!-- Export -->
+        <section class="panel p-4 space-y-2">
+          <button id="btnExport" type="button" class="w-full py-3 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-black text-sm transition">
+            تصدير الفيديو النهائي (1080×1920)
+          </button>
+          <a id="downloadLink" class="hidden block text-center py-2.5 rounded-xl bg-emerald-500/20 border border-emerald-500 text-emerald-300 font-bold text-xs">تحميل الفيديو</a>
+        </section>
+      </div>
+
+      <!-- 9:16 Live Player -->
+      <aside class="lg:col-span-5 flex flex-col items-center panel p-5 sticky top-4">
+        <div class="phone-frame">
+          <canvas id="reelCanvas" width="1080" height="1920"></canvas>
+        </div>
+        <div class="w-full max-w-[340px] mt-4 flex items-center justify-between gap-2">
+          <button id="btnPlay" type="button" class="px-4 py-2 rounded-xl bg-teal-400 text-slate-950 font-black text-xs">تشغيل / إيقاف</button>
+          <span id="timeText" class="text-xs font-bold text-slate-400 tabular-nums" dir="ltr">00:00 / 00:25</span>
+        </div>
+      </aside>
+    </div>
+  </div>
+  <script>
+(function () {
+  'use strict';
+  const BASE = 'https://generativelanguage.googleapis.com/v1beta';
+
+  const apiKeyInput = document.getElementById('apiKeyInput');
+  const keyStatus = document.getElementById('keyStatus');
+  const topicInput = document.getElementById('topicInput');
+  const visualEngine = document.getElementById('visualEngine');
+  const dialectSelect = document.getElementById('dialectSelect');
+  const audioUpload = document.getElementById('audioUpload');
+  const btnGenerate = document.getElementById('btnGenerate');
+  const btnExport = document.getElementById('btnExport');
+  const btnPlay = document.getElementById('btnPlay');
+  const progressMsg = document.getElementById('progressMsg');
+  const reasoningBox = document.getElementById('reasoningBox');
+  const scenesList = document.getElementById('scenesList');
+  const downloadLink = document.getElementById('downloadLink');
+  const timeText = document.getElementById('timeText');
+  const toast = document.getElementById('toast');
+
+  const canvas = document.getElementById('reelCanvas');
+  const ctx = canvas.getContext('2d');
+
+  const state = {
+    scenes: [],
+    images: [],
+    videoEl: null,
+    audioEl: null,
+    duration: 25,
+    currentTime: 0,
+    isPlaying: false,
+    rafId: null,
+    lastTs: 0
+  };
+
+  function showToast(msg) {
+    toast.textContent = msg;
+    toast.classList.remove('hidden');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => toast.classList.add('hidden'), 3500);
+  }
+
+  function setProgress(msg) {
+    progressMsg.textContent = msg;
+    progressMsg.classList.remove('hidden');
+  }
+
+  // Persist API key in localStorage
+  const savedKey = localStorage.getItem('modrek_gemini_key') || '';
+  if (savedKey) { apiKeyInput.value = savedKey; keyStatus.textContent = 'محفوظ محلياً'; }
+  apiKeyInput.addEventListener('input', () => {
+    const v = apiKeyInput.value.trim();
+    localStorage.setItem('modrek_gemini_key', v);
+    keyStatus.textContent = v ? 'محفوظ محلياً' : 'غير محفوظ';
+  });
+
+  audioUpload.addEventListener('change', (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    if (state.audioEl) state.audioEl.pause();
+    state.audioEl = new Audio(URL.createObjectURL(f));
+    state.audioEl.addEventListener('loadedmetadata', () => {
+      if (isFinite(state.audioEl.duration)) state.duration = state.audioEl.duration;
+    });
+    showToast('تم ربط ملف الصوت بنجاح');
+  });
+
+  function pcmToWavUrl(b64, rate = 24000) {
+    const bin = atob(b64), len = bin.length;
+    const buf = new ArrayBuffer(44 + len), v = new DataView(buf);
+    const ws = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    ws(0, 'RIFF'); v.setUint32(4, 36 + len, true); ws(8, 'WAVE');
+    ws(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
+    v.setUint16(22, 1, true); v.setUint32(24, rate, true);
+    v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    ws(36, 'data'); v.setUint32(40, len, true);
+    for (let i = 0; i < len; i++) v.setUint8(44 + i, bin.charCodeAt(i));
+    return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+  }
+
+  async function generateScriptAndPrompts(key, topic, dialect) {
+    const dNames = { iraqi: 'العراقية البغدادية', gulf: 'الخليجية', egyptian: 'المصرية', msa: 'العربية الفصحى' };
+    const prompt = `أنت مخرج وكاتب محتوى علمي وتقني لقناة MODREK.
+حلّل الفكرة: "${topic}" بعمق وأعد JSON فقط باللهجة ${dNames[dialect]}:
+{
+  "reasoning": "تحليل الآلية العلمية بوضوح في سطرين",
+  "veo_prompt": "One cohesive 9:16 vertical cinematic AI video prompt depicting ${topic}, dynamic camera, photorealistic lighting, no text",
+  "scenes": [
+    {"narration": "هوك قوي", "image_prompt": "9:16 vertical scene 1 for ${topic}, no text"},
+    {"narration": "بداية الآلية", "image_prompt": "9:16 vertical scene 2 for ${topic}, no text"},
+    {"narration": "التفاعل الداخلي", "image_prompt": "9:16 vertical scene 3 for ${topic}, no text"},
+    {"narration": "وتدري شنو الغريب؟ ...", "image_prompt": "9:16 vertical scene 4 for ${topic}, no text"},
+    {"narration": "النتيجة النهائية ومبروك عليك", "image_prompt": "9:16 vertical scene 5 for ${topic}, no text"}
+  ]
+}`;
+    const res = await fetch(`${BASE}/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { responseMimeType: 'application/json' }
+      })
+    });
+    if (!res.ok) throw new Error('Gemini Script HTTP ' + res.status);
+    const data = await res.json();
+    return JSON.parse(data.candidates[0].content.parts[0].text);
+  }
+
+  async function generateFenrirAudio(key, text) {
+    const res = await fetch(`${BASE}/models/gemini-2.5-flash-preview-tts:generateContent?key=${encodeURIComponent(key)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: `Read in a natural, energetic Iraqi Arabic reels narrator tone: ${text}` }] }],
+        generationConfig: {
+          responseModalities: ['AUDIO'],
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Fenrir' } } }
+        }
+      })
+    });
+    if (!res.ok) throw new Error('Fenrir TTS HTTP ' + res.status);
+    const data = await res.json();
+    const b64 = data.candidates[0].content.parts[0].inlineData.data;
+    return pcmToWavUrl(b64, 24000);
+  }
+
+  async function generateImagen(key, promptText) {
+    const res = await fetch(`${BASE}/models/imagen-3.0-generate-002:predict?key=${encodeURIComponent(key)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ instances: [{ prompt: promptText }], parameters: { sampleCount: 1, aspectRatio: '9:16' } })
+    });
+    if (!res.ok) throw new Error('Imagen HTTP ' + res.status);
+    const data = await res.json();
+    const b64 = data.predictions[0].bytesBase64Encoded;
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.src = 'data:image/png;base64,' + b64;
+    });
+  }
+
+  async function generateVeoVideo(key, veoPrompt) {
+    const startRes = await fetch(`${BASE}/models/veo-3.1-generate-preview:predictLongRunning`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({ instances: [{ prompt: veoPrompt }], parameters: { aspectRatio: '9:16', sampleCount: 1 } })
+    });
+    if (!startRes.ok) throw new Error('Veo HTTP ' + startRes.status);
+    const op = await startRes.json();
+    const opName = op.name;
+    for (let i = 0; i < 30; i++) {
+      await new Promise(r => setTimeout(r, 6000));
+      const pollRes = await fetch(`${BASE}/${opName}`, { headers: { 'x-goog-api-key': key } });
+      const status = await pollRes.json();
+      if (status.done) {
+        const uri = status.response?.generateVideoResponse?.generatedSamples?.[0]?.video?.uri;
+        if (!uri) throw new Error('No video URI');
+        const vidRes = await fetch(uri, { headers: { 'x-goog-api-key': key } });
+        const blob = await vidRes.blob();
+        const vid = document.createElement('video');
+        vid.src = URL.createObjectURL(blob);
+        vid.loop = true; vid.muted = true; vid.playsInline = true;
+        await vid.play().catch(() => {});
+        return vid;
+      }
+    }
+    throw new Error('Veo timeout');
+  }
+
+  btnGenerate.addEventListener('click', async () => {
+    const key = apiKeyInput.value.trim();
+    const topic = topicInput.value.trim();
+    if (!key) { showToast('أدخل مفتاح Gemini API أولاً'); return; }
+    if (!topic) { showToast('اكتب الموضوع أو البرومبت'); return; }
+
+    try {
+      setProgress('1/3: جاري التفكير والتحليل وكتابة المشاهد...');
+      const plan = await generateScriptAndPrompts(key, topic, dialectSelect.value);
+      state.scenes = plan.scenes;
+      reasoningBox.textContent = plan.reasoning;
+      scenesList.innerHTML = plan.scenes.map((s, i) => `<div class="elevated p-2">${i + 1}. ${s.narration}</div>`).join('');
+
+      setProgress('2/3: جاري توليد صوت Fenrir العراقي...');
+      const fullText = plan.scenes.map(s => s.narration).join(' ');
+      const wavUrl = await generateFenrirAudio(key, fullText);
+      if (state.audioEl) state.audioEl.pause();
+      state.audioEl = new Audio(wavUrl);
+      await new Promise(r => state.audioEl.addEventListener('loadedmetadata', r, { once: true }));
+      if (isFinite(state.audioEl.duration)) state.duration = state.audioEl.duration;
+
+      state.videoEl = null;
+      state.images = [];
+      if (visualEngine.value === 'veo_then_imagen') {
+        try {
+          setProgress('3/3: جاري توليد فيديو AI حقيقي عبر Veo 3.1...');
+          state.videoEl = await generateVeoVideo(key, plan.veo_prompt);
+        } catch (veoErr) {
+          setProgress('3/3: تعذر Veo على المفتاح، جاري توليد 5 مشاهد Imagen 3...');
+          state.images = await Promise.all(plan.scenes.map(s => generateImagen(key, s.image_prompt)));
+        }
+      } else {
+        setProgress('3/3: جاري توليد 5 مشاهد AI عبر Imagen 3...');
+        state.images = await Promise.all(plan.scenes.map(s => generateImagen(key, s.image_prompt)));
+      }
+
+      state.currentTime = 0;
+      startPlay();
+      setProgress('اكتمل الإنتاج! جاهز للمعاينة والتصدير.');
+    } catch (err) {
+      setProgress('خطأ: ' + err.message);
+    }
+  });
+
+  function drawFrame() {
+    ctx.clearRect(0, 0, 1080, 1920);
+    const sceneCount = Math.max(1, state.scenes.length || 5);
+    const sceneDur = state.duration / sceneCount;
+    const idx = Math.min(sceneCount - 1, Math.floor(state.currentTime / sceneDur));
+    const localP = Math.min(1, Math.max(0, (state.currentTime - idx * sceneDur) / sceneDur));
+
+    if (state.videoEl && state.videoEl.readyState >= 2) {
+      ctx.drawImage(state.videoEl, 0, 0, 1080, 1920);
+    } else if (state.images[idx]) {
+      const z = 1 + localP * 0.06;
+      ctx.save();
+      ctx.translate(540, 960); ctx.scale(z, z); ctx.translate(-540, -960);
+      ctx.drawImage(state.images[idx], 0, 0, 1080, 1920);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = '#0F1419'; ctx.fillRect(0, 0, 1080, 1920);
+      ctx.fillStyle = '#00C2A8'; ctx.font = '700 44px "IBM Plex Sans Arabic", sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('MODREK AI STUDIO', 540, 960);
+    }
+
+    // Bottom Gradient + Captions
+    const grad = ctx.createLinearGradient(0, 1300, 0, 1920);
+    grad.addColorStop(0, 'rgba(9,13,17,0)'); grad.addColorStop(1, 'rgba(9,13,17,0.88)');
+    ctx.fillStyle = grad; ctx.fillRect(0, 1300, 1080, 620);
+
+    // @modrek.ai LTR badge
+    ctx.save(); ctx.direction = 'ltr';
+    ctx.fillStyle = 'rgba(15,20,25,0.8)'; ctx.beginPath(); ctx.roundRect(380, 68, 320, 60, 30); ctx.fill();
+    ctx.fillStyle = '#00C2A8'; ctx.font = '700 28px "IBM Plex Sans Arabic", sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('@modrek.ai', 540, 108); ctx.restore();
+
+    const text = state.scenes[idx]?.narration || '';
+    if (text) {
+      const words = text.split(/\s+/).filter(Boolean);
+      const wIdx = Math.min(words.length - 1, Math.floor(localP * words.length));
+      const chunk = words.slice(Math.floor(wIdx / 3) * 3, Math.floor(wIdx / 3) * 3 + 3);
+      ctx.save(); ctx.direction = 'rtl';
+      ctx.font = '800 58px "IBM Plex Sans Arabic", "Tajawal", sans-serif';
+      ctx.textAlign = 'center'; ctx.lineWidth = 14; ctx.strokeStyle = '#090D11'; ctx.lineJoin = 'round';
+      const line = chunk.join(' ');
+      ctx.strokeText(line, 540, 1580);
+      ctx.fillStyle = '#F5F7FA';
+      ctx.fillText(line, 540, 1580);
+      ctx.restore();
+    }
+
+    timeText.textContent = `00:${String(Math.floor(state.currentTime)).padStart(2,'0')} / 00:${String(Math.floor(state.duration)).padStart(2,'0')}`;
+  }
+
+  function tick(ts) {
+    if (!state.isPlaying) return;
+    if (!state.lastTs) state.lastTs = ts;
+    state.currentTime += (ts - state.lastTs) / 1000;
+    state.lastTs = ts;
+    if (state.currentTime >= state.duration) { state.currentTime = state.duration; stopPlay(); drawFrame(); return; }
+    drawFrame();
+    state.rafId = requestAnimationFrame(tick);
+  }
+
+  function startPlay() {
+    state.isPlaying = true; state.lastTs = 0;
+    if (state.audioEl) { state.audioEl.currentTime = state.currentTime; state.audioEl.play().catch(() => {}); }
+    if (state.videoEl) state.videoEl.play().catch(() => {});
+    state.rafId = requestAnimationFrame(tick);
+  }
+  function stopPlay() {
+    state.isPlaying = false;
+    if (state.rafId) cancelAnimationFrame(state.rafId);
+    if (state.audioEl) state.audioEl.pause();
+    if (state.videoEl) state.videoEl.pause();
+  }
+
+  btnPlay.addEventListener('click', () => state.isPlaying ? stopPlay() : startPlay());
+
+  btnExport.addEventListener('click', () => {
+    const stream = canvas.captureStream(30);
+    let combined = stream;
+    if (state.audioEl) {
+      const ac = new (window.AudioContext || window.webkitAudioContext)();
+      const dest = ac.createMediaStreamDestination();
+      const src = ac.createMediaElementSource(state.audioEl);
+      src.connect(dest); src.connect(ac.destination);
+      combined = new MediaStream([...stream.getVideoTracks(), ...dest.stream.getAudioTracks()]);
+    }
+    const chunks = [];
+    const mime = MediaRecorder.isTypeSupported('video/mp4') ? 'video/mp4' : 'video/webm';
+    const rec = new MediaRecorder(combined, { mimeType: mime, videoBitsPerSecond: 8000000 });
+    rec.ondataavailable = e => { if (e.data.size > 0) chunks.push(e.data); };
+    rec.onstop = () => {
+      const blob = new Blob(chunks, { type: mime });
+      downloadLink.href = URL.createObjectURL(blob);
+      downloadLink.download = `modrek.${mime.includes('mp4') ? 'mp4' : 'webm'}`;
+      downloadLink.classList.remove('hidden');
+      showToast('تم تجهيز الفيديو للتحميل!');
+    };
+    rec.start();
+    state.currentTime = 0;
+    startPlay();
+    const timer = setInterval(() => {
+      if (!state.isPlaying || state.currentTime >= state.duration) {
+        clearInterval(timer);
+        if (rec.state === 'recording') rec.stop();
+      }
+    }, 200);
+  });
+
+  drawFrame();
+})();
+
+</script>
+</body>
+</html>
