@@ -29,9 +29,11 @@ jobs:
           python3 studio/smoke-test.py
       - name: Check final video and audio streams
         run: |
-          ffprobe -v error -show_entries stream=codec_type,codec_name,width,height:format=duration,size -of json modrek-smoke.mp4 > modrek-smoke.json
+          docker cp modrek-smoke.mp4 modrek-smoke:/tmp/modrek-final.mp4
+          docker exec modrek-smoke ffprobe -v error -show_entries stream=codec_type,codec_name,width,height:format=duration,size -of json /tmp/modrek-final.mp4 > modrek-smoke.json
           python3 -c 'import json; d=json.load(open("modrek-smoke.json")); assert {"video","audio"} <= {s["codec_type"] for s in d["streams"]}; assert float(d["format"]["duration"]) > 0; print(d)'
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: modrek-smoke-video
           path: |
