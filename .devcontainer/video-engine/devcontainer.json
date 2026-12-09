@@ -22,12 +22,12 @@
       "description": "مفتاح Groq لكتابة السيناريو",
       "documentationUrl": "https://console.groq.com/keys"
     },
-    "PEXELS_API_KEY": {
-      "description": "مفتاح Pexels للقطات الفيديو",
-      "documentationUrl": "https://www.pexels.com/api/"
-    },
     "MODREK_PASSWORD": {
       "description": "كلمة مرور خاصة للاستوديو، 12 حرفاً على الأقل"
+    },
+    "PIXABAY_API_KEY": {
+      "description": "مفتاح Pixabay للقطات الفيديو",
+      "documentationUrl": "https://pixabay.com/api/docs/"
     }
   }
 }
