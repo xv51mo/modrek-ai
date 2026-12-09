@@ -1,0 +1,47 @@
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+@font-face{font-family:Plex;src:url(plex.woff2);font-weight:700}@font-face{font-family:Cairo;src:url(cairo.woff2);font-weight:800}
+*{box-sizing:border-box}html,body{margin:0;width:1080px;height:1920px;overflow:hidden;background:#161a1c}body{font-family:Plex,sans-serif}.scene{position:absolute;inset:0;overflow:hidden;visibility:hidden;background:var(--paper);color:var(--ink)}.scene.active{visibility:visible}
+.grid{position:absolute;inset:0;background:repeating-linear-gradient(0deg,transparent 0 79px,var(--grid) 80px 81px),repeating-linear-gradient(90deg,transparent 0 79px,var(--grid) 80px 81px);opacity:.20}.light{position:absolute;inset:-30%;background:radial-gradient(ellipse at 28% 23%,#ffffff38,transparent 48%);pointer-events:none}.grain{position:absolute;inset:0;opacity:.065;pointer-events:none;background-image:url(grain.png)}.brand{position:absolute;top:100px;left:80px;font:700 27px Arial;letter-spacing:6px;direction:ltr}.badge{position:absolute;top:92px;right:80px;border:2px solid currentColor;border-radius:100px;padding:8px 26px;font-size:26px}.title{position:absolute;right:80px;left:80px;top:240px;margin:0;font-size:124px;line-height:1.19;font-family:Cairo,Plex,sans-serif;font-weight:800;letter-spacing:0;z-index:7;overflow-wrap:normal}.title span{display:block}.title .accent{color:var(--accent)}.lead{position:absolute;right:84px;left:84px;bottom:165px;font-size:46px;line-height:1.55;z-index:8;padding:24px 34px;background:var(--paper);border-right:12px solid var(--accent)}.photo{position:absolute;overflow:hidden;box-shadow:0 30px 70px #0004}.photo img{width:100%;height:100%;object-fit:cover;display:block}.shape{position:absolute;background:var(--accent);z-index:1}.icon{position:absolute;z-index:5;background:#f5f3ea;border:2px solid #182323;width:170px;height:170px;display:grid;place-items:center;box-shadow:12px 14px 0 #101c2030}.icon img{width:110px;height:110px}.mark{position:absolute;z-index:6;font-size:32px;direction:ltr;font-family:Arial;font-weight:800}.three{position:absolute;left:0;top:570px;width:1080px;height:800px;z-index:4;pointer-events:none}.rule{position:absolute;bottom:100px;left:80px;right:80px;height:3px;background:currentColor;opacity:.4}.cover .photo{left:0;right:0;top:645px;height:830px;clip-path:polygon(0 8%,100% 0,100% 91%,0 100%)}.cover .shape{left:75px;top:580px;width:900px;height:130px;transform:rotate(-5deg)}.cover .icon{left:100px;top:1360px;border-radius:90px}.cover .mark{left:84px;top:535px}.cutout .photo{left:155px;top:650px;width:760px;height:830px;border:18px solid #f8f2e6;transform:rotate(-5deg);clip-path:polygon(0 0,100% 2%,98% 100%,1% 97%)}.cutout .shape{left:0;top:800px;width:840px;height:510px;transform:rotate(12deg)}.cutout .icon{right:100px;top:1120px;transform:rotate(12deg)}.cutout .mark{left:90px;top:580px}.diagram .title{top:190px;font-size:114px}.diagram .photo{left:270px;top:705px;width:550px;height:550px;border:14px solid #faf6e9;border-radius:50%}.diagram .shape{width:920px;height:920px;border:3px solid var(--accent);background:transparent;border-radius:50%;left:80px;top:530px}.diagram .icon{left:115px;top:1190px;border-radius:24px}.diagram .mark{right:90px;top:615px}.split .title{top:220px;max-width:920px;font-size:115px}.split .photo{left:0;top:650px;width:720px;height:870px;clip-path:polygon(0 0,100% 7%,100% 100%,0 93%)}.split .shape{right:0;top:600px;width:400px;height:990px}.split .icon{right:90px;top:1030px;border-radius:20px}.split .mark{right:75px;top:835px}.poster .title{top:170px;font-size:110px}.poster .photo{left:90px;top:620px;width:900px;height:795px;border:12px solid #f7f3e7}.poster .shape{left:0;top:585px;width:1080px;height:90px;transform:rotate(-4deg)}.poster .icon{right:100px;top:1300px;border-radius:90px}.poster .mark{left:95px;top:535px}.wipe{position:absolute;inset:0;background:var(--accent);z-index:20;transform:scaleX(0);transform-origin:left}
+</style></head><body><main id="root"></main><script src="gsap.min.js"></script><script type="module">
+import * as THREE from './three.module.js';
+const data=await fetch('data.json').then(r=>r.json());
+const palettes=[['#f0ece3','#202927','#bb3150','#6d6d6d'],['#152327','#f5f0e6','#48d7b5','#738989'],['#e8e7e1','#1e292d','#ab3f27','#6d6d6d'],['#202538','#f7f1df','#e9b64f','#72818e'],['#f0ece3','#24292b','#176b69','#7f9690']];
+let root=document.getElementById('root'),shots=[],durations=data.scenes.map(s=>s.duration);
+for(let [i,s] of data.scenes.entries()){
+ const e=document.createElement('section');e.className='scene '+s.layout;
+ const [paper,ink,accent,grid]=palettes[(i+data.seed)%palettes.length];for(const [k,v] of Object.entries({paper,ink,accent,grid}))e.style.setProperty('--'+k,v);
+ e.innerHTML='<div class="grid"></div><div class="light"></div><div class="shape"></div><div class="photo"><img></div><div class="three"></div><div class="icon"><img></div><div class="mark"></div><div class="brand">WATAD / TECH</div><div class="badge"></div><h1 class="title"></h1><div class="lead"></div><div class="rule"></div><div class="grain"></div><div class="wipe"></div>';
+ e.querySelector('.photo img').src=s.photo;e.querySelector('.icon img').src=s.icon;e.querySelector('.badge').textContent=String(i+1).padStart(2,'0');e.querySelector('.mark').textContent='0'+(i+1)+' / 05';
+ const words=s.headline.split(/\s+/),lines=words.length>2?[words.slice(0,Math.ceil(words.length/2)).join(' '),words.slice(Math.ceil(words.length/2)).join(' ')]:[s.headline];
+ for(const [j,line] of lines.entries()){const span=document.createElement('span');span.textContent=line;if(j===lines.length-1)span.className='accent';e.querySelector('.title').append(span);}
+ e.querySelector('.lead').textContent=s.caption;root.append(e);
+ const tl=gsap.timeline({paused:true});
+ const title=e.querySelectorAll('.title span'),photo=e.querySelector('.photo'),icon=e.querySelector('.icon'),shape=e.querySelector('.shape'),lead=e.querySelector('.lead'),wipe=e.querySelector('.wipe'),light=e.querySelector('.light');
+ const D=s.duration;
+ tl.fromTo(title,{y:90,opacity:0,clipPath:'inset(0 0 100% 0)'},{y:0,opacity:1,clipPath:'inset(0 0 0% 0)',duration:.56,stagger:.10,ease:'power3.out'},.06);
+ tl.fromTo(photo,{x:i%2?115:-115,y:75,scale:.88,opacity:0},{x:0,y:0,scale:1,opacity:1,duration:.66,ease:'power3.out'},.1);
+ tl.to(photo.querySelector('img'),{scale:1.10,x:i%2?18:-18,duration:Math.max(.1,D-.3),ease:'none'},.25);
+ tl.fromTo(shape,{scale:.35,opacity:0},{scale:1,opacity:1,duration:.65,ease:'back.out(1.4)'},0);
+ tl.fromTo(icon,{y:160,scale:.6,rotation:-18,opacity:0},{y:0,scale:1,rotation:0,opacity:1,duration:.65,ease:'back.out(1.6)'},.42);
+ tl.fromTo(lead,{y:40,opacity:0},{y:0,opacity:1,duration:.44,ease:'power2.out'},.65);
+ tl.to(light,{x:100,y:60,duration:D,ease:'sine.inOut'},0);
+ if(i>0)tl.fromTo(wipe,{scaleX:1},{scaleX:0,duration:.25,ease:'power2.inOut'},0);
+ if(i<data.scenes.length-1)tl.to(wipe,{scaleX:1,duration:.20,ease:'power2.inOut'},Math.max(.8,D-.20));
+ shots.push({e,tl,s});
+}
+await document.fonts.ready;await Promise.all([...document.images].map(i=>i.decode()));
+for(const {e} of shots){const h=e.querySelector('.title');while(h.scrollHeight>350&&parseFloat(getComputedStyle(h).fontSize)>68)h.style.fontSize=(parseFloat(getComputedStyle(h).fontSize)-4)+'px';if(h.scrollHeight>350)throw Error('headline overflow');}
+const renderer=new THREE.WebGLRenderer({alpha:true,antialias:true,preserveDrawingBuffer:true});renderer.setSize(1080,800);renderer.setPixelRatio(1);renderer.setClearColor(0,0);const world=new THREE.Scene();const camera=new THREE.PerspectiveCamera(40,1080/800,.1,100);camera.position.set(0,0,11);world.add(new THREE.AmbientLight(0xffffff,1.7));const key=new THREE.DirectionalLight(0xffffff,3);key.position.set(-3,4,6);world.add(key);const rim=new THREE.DirectionalLight(0x8fd9ff,2);rim.position.set(5,-2,-3);world.add(rim);
+const models=[new THREE.TorusGeometry(1.6,.07,12,64),new THREE.BoxGeometry(1.7,1.7,1.7),new THREE.IcosahedronGeometry(1.5,0),new THREE.TorusKnotGeometry(1.05,.22,64,12),new THREE.OctahedronGeometry(1.65)];
+const mat=new THREE.MeshStandardMaterial({color:0x68bfb1,roughness:.42,metalness:.30,transparent:true,opacity:.76,wireframe:true});
+let mesh=new THREE.Mesh(models[0],mat);world.add(mesh);let active=-1;
+window.renderAt=(seconds)=>{
+ let i=0,t=seconds;while(i<durations.length-1&&t>=durations[i]){t-=durations[i];i++;}
+ if(i!==active){if(active>=0)shots[active].e.classList.remove('active');shots[i].e.classList.add('active');shots[i].e.querySelector('.three').append(renderer.domElement);mesh.geometry=models[i%models.length];active=i;}
+ shots[i].tl.time(Math.min(t,durations[i]),false);
+ // A real lit 3D object, deliberately behind the text; different geometry per scene.
+ mesh.position.set(i%2?2.5:-2.5,-1.4,0);mesh.rotation.set(.5+t*.24,.4+t*.45,.1*t);mesh.scale.setScalar(.72+Math.min(t,.8)*.2);mat.color.set(palettes[(i+data.seed)%palettes.length][2]);renderer.render(world,camera);
+ return true;
+};
+window.renderAt(0.1);window.watadReady=true;
+</script></body></html>
