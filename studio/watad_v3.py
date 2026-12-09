@@ -355,19 +355,33 @@ def review(video,topic,scenes):
            "Do not award 9 unless the actual evidence supports it. For any criterion you cannot assess from sampled video/audio, return null. "
            "Return JSON {criteria:{criterion:{score:number_or_null,evidence:string,timestamps:[string]}},verdict:string}. Every criterion must be supplied; scores 0-10. "
            "Use these exact criteria: "+",".join(CRITERIA)+". Topic: "+topic+"; intended narration: "+" ".join(s["narration"] for s in scenes))
-        try:
-            r=requests.post("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent",
-                headers={"x-goog-api-key":os.environ["GEMINI_API_KEY"]},
-                json={"contents":[{"parts":[{"inlineData":{"mimeType":"video/mp4","data":base64.b64encode(raw).decode()}},{"text":instruction}]}],
-                "generationConfig":{"responseMimeType":"application/json","temperature":0.1,"maxOutputTokens":4096}},
-                timeout=(20,180))
-            if not r.ok: return {"pass":False,"technical":report,"reason":f"Gemini review HTTP {r.status_code}","criteria":{}}
-            parts=r.json()["candidates"][0]["content"]["parts"]
-            result=json.loads("".join(p.get("text","") for p in parts if not p.get("thought")))
-            scores=result.get("criteria",{})
-            if not isinstance(scores,dict): raise ValueError()
-        except (requests.RequestException,KeyError,ValueError,IndexError,TypeError):
-            return {"pass":False,"technical":report,"reason":"Visual review unavailable or invalid","criteria":{}}
+        from time import sleep
+        model=os.environ.get("GEMINI_REVIEW_MODEL","gemini-3.8-flash").strip()
+        if not re.fullmatch(r"gemini-[a-z0-9.-]+",model): raise RuntimeError("Invalid Gemini review model")
+        payload={"contents":[{"parts":[{"inlineData":{"mimeType":"video/mp4","data":base64.b64encode(raw).decode()}},{"text":instruction}]}],
+                 "generationConfig":{"responseMimeType":"application/json","maxOutputTokens":8192}}
+        scores=None
+        reason="Visual review unavailable"
+        for attempt in range(3):
+            try:
+                r=requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                    headers={"x-goog-api-key":os.environ["GEMINI_API_KEY"]},json=payload,timeout=(20,180))
+                if not r.ok:
+                    reason=f"Gemini review HTTP {r.status_code}"
+                    if r.status_code not in (408,500,502,503,504): break
+                else:
+                    parts=r.json()["candidates"][0]["content"]["parts"]
+                    result=json.loads("".join(p.get("text","") for p in parts if not p.get("thought")))
+                    scores=result.get("criteria")
+                    if not isinstance(scores,dict) or not scores: raise ValueError()
+                    break
+            except (requests.RequestException,KeyError,ValueError,IndexError,TypeError):
+                scores=None
+                reason="Visual review unavailable or invalid"
+            if attempt<2:
+                sleep(2**(attempt+1)+random.random())
+        if scores is None:
+            return {"pass":False,"review_status":"unavailable","technical":report,"reason":reason,"criteria":{},"review_model":model}
         clean={};failed=[]
         for k in CRITERIA:
             item=scores.get(k)
@@ -377,13 +391,13 @@ def review(video,topic,scenes):
             evidence=isinstance(ev,str) and bool(ev.strip()) and isinstance(ts,list) and bool(ts) and all(isinstance(t,str) and t.strip() for t in ts)
             clean[k]={"score":score if valid else None,"evidence":ev[:1000] if isinstance(ev,str) else "Not assessed","timestamps":ts[:8] if isinstance(ts,list) else []}
             if not valid or score<9 or not evidence: failed.append(k)
-        return {"pass":not failed,"criteria":clean,"failed":failed,"technical":report,"reason":"Below 9 or missing evidence" if failed else "Passed automated review only","method":"Gemini sampled video/audio review; not human approval or a guarantee"}
+        return {"pass":not failed,"review_status":"passed" if not failed else "rejected","review_model":model,"criteria":clean,"failed":failed,"technical":report,"reason":"Below 9 or missing evidence" if failed else "Passed automated review only","method":"Gemini sampled video/audio review; not human approval or a guarantee"}
 
 def produce(topic,folder,notify):
     folder=Path(folder);folder.mkdir(parents=True,exist_ok=True)
     notify(5,"planning")
     scenes,sources=plan(topic)
-    (folder/"plan.json").write_text(json.dumps({"scenes":scenes,"sources":sources},ensure_ascii=False,indent=2),encoding="utf-8")
+    (folder/"plan.json").write_text(json.dumps({"topic":topic,"scenes":scenes,"sources":sources},ensure_ascii=False,indent=2),encoding="utf-8")
     notify(20,"voice")
     duration=generate_narration(" ".join(s["narration"] for s in scenes),folder/"voice.wav")
     if not 4<=duration<=90: raise RuntimeError("Unexpected narration length")
@@ -394,6 +408,35 @@ def produce(topic,folder,notify):
     (folder/"review.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     if report["pass"]: (folder/"draft.mp4").replace(folder/"final.mp4")
     return report
+
+def retry_latest_review(topic=None):
+    root=Path("/MoneyPrinterTurbo/storage/watad-v3")
+    candidates=[]
+    for draft in root.glob("*/draft.mp4"):
+        if not re.fullmatch(r"[a-f0-9]{32}",draft.parent.name): continue
+        try:
+            old=json.loads((draft.parent/"review.json").read_text(encoding="utf-8"))
+            if old.get("pass") is not False or old.get("criteria"): continue
+            if old.get("technical",{}).get("errors"): continue
+            if not (draft.parent/"plan.json").is_file(): continue
+            candidates.append(draft)
+        except (OSError,ValueError,TypeError): continue
+    if not candidates: raise RuntimeError("No saved draft with an unavailable review")
+    draft=max(candidates,key=lambda p:p.stat().st_mtime)
+    folder=draft.parent
+    plan_data=json.loads((folder/"plan.json").read_text(encoding="utf-8"))
+    scenes=plan_data["scenes"]
+    original_topic=plan_data.get("topic") or topic
+    if not original_topic: raise RuntimeError("Supply original topic using --topic")
+    print("REVIEWING SAVED DRAFT:",folder.name,flush=True)
+    report=review(draft,original_topic,scenes)
+    tmp=folder/"review.tmp"
+    tmp.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
+    tmp.replace(folder/"review.json")
+    if report.get("pass") is True: draft.replace(folder/"final.mp4")
+    print(json.dumps({"status":report.get("review_status","rejected"),"reason":report.get("reason"),"criteria":report.get("criteria")},ensure_ascii=False,indent=2),flush=True)
+    host=os.environ.get("CODESPACE_NAME","")+"-8080."+os.environ.get("GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN","app.github.dev")
+    print("REVIEW LINK: https://"+host+"/motion?job="+folder.name,flush=True)
 
 def self_test():
     used=set()
@@ -414,6 +457,7 @@ def self_test():
         if report["errors"]: raise RuntimeError(str(report["errors"]))
         print("WATAD V3 SELF TEST OK: native 1080x1920, 30fps; GSAP + Three.js + Arabic font")
 if __name__=="__main__":
-    p=argparse.ArgumentParser();p.add_argument("--seed",action="store_true");p.add_argument("--self-test",action="store_true");a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("--seed",action="store_true");p.add_argument("--self-test",action="store_true");p.add_argument("--retry-review",action="store_true");p.add_argument("--topic");a=p.parse_args()
     if a.seed: seed()
     if a.self_test: self_test()
+    if a.retry_review: retry_latest_review(a.topic)
