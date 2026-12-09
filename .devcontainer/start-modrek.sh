@@ -21,7 +21,7 @@ fi
 export PORT=8080
 export RENDER_EXTERNAL_URL="https://${CODESPACE_NAME}-8080.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}"
 export PYTHONPATH="/MoneyPrinterTurbo"
-if curl -fsS --max-time 2 http://127.0.0.1:8080/health >/dev/null 2>&1; then
+if python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8080/health", timeout=2).read()' >/dev/null 2>&1; then
   echo "MODREK Studio: $RENDER_EXTERNAL_URL"
   exit 0
 fi
@@ -31,7 +31,7 @@ cd /MoneyPrinterTurbo
 nohup python3 "$root/studio/render-start.py" > /tmp/modrek-server.log 2>&1 < /dev/null &
 pid=$!
 for i in $(seq 1 25); do
-  if curl -fsS --max-time 2 http://127.0.0.1:8080/health >/dev/null 2>&1; then
+  if python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8080/health", timeout=2).read()' >/dev/null 2>&1; then
     echo "MODREK Studio: $RENDER_EXTERNAL_URL"
     echo "Keep forwarded port 8080 PRIVATE. Login: modrek; password: your Codespaces secret."
     exit 0
