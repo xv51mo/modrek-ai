@@ -139,7 +139,7 @@ def seed():
     print(f"LOCAL PHOTOS READY: {len(entries)}",flush=True)
 
 def available_icons():
-    return [x for x in ICONS if (N/"lucide-static"/"icons"/(x+".svg")).is_file()]
+    return sorted(p.stem for p in (N/"lucide-static"/"icons").glob("*.svg") if re.fullmatch(r"[a-z0-9-]+",p.stem))
 
 def request_storyboard(system, topic):
     key=os.environ.get("GROQ_API_KEY","").strip()
@@ -192,7 +192,7 @@ def request_storyboard(system, topic):
 def plan(topic):
     catalog=read_catalog()
     icons=available_icons()
-    if len(catalog)<5 or len(icons)<5: raise RuntimeError("Local assets not ready")
+    if len(icons)<5: raise RuntimeError("Local assets not ready")
     asset_list=[{"id":x["id"],"category":x["category"],"tags":str(x["tags"])[:160],"width":x.get("width"),"height":x.get("height")} for x in catalog]
     system=("Produce WATAD TECH content in Iraqi Arabic as a finished mixed-media editorial reel, on the topic in the brief. "
         "Infer the editorial format automatically: (1) review or real-world experiment; (2) verified tech news; "
@@ -203,7 +203,7 @@ def plan(topic):
         "The planner has no news verification tool: return {\"needs_verification\":true} for time-sensitive news rather than present it as verified. "
         "For a how-to, show sequential steps and the expected result; for tools, show the use case, concrete example and caveat. "
         "Use ONLY the supplied local asset IDs and icon names. "
-        "If fewer than five DISTINCT photos are genuinely relevant to the requested topic, return {\"unsupported\":true} rather than substituting irrelevant assets. "
+        "When a suitable photo is unavailable, use the literal asset_id graphic and choose a relevant icon for an original vector illustration. Never use irrelevant images. Photos are optional for explainers; real evidence is mandatory for claims of real tests. "
         "Otherwise return one JSON object {\"scenes\":[five objects]}; each object has asset_id,icon,layout,headline,caption,narration. "
         "Use each layout cover,cutout,diagram,split,poster once. Headline 2-5 Arabic words; caption 3-8 Arabic words; narration 8-14 Iraqi Arabic words, one continuous factual story with a strong hook. "
         "Choose images by concrete semantic relevance, not generic technology. Prefer high-resolution photos. No production instructions in narration. "
@@ -213,14 +213,34 @@ def plan(topic):
     if data.get("unsupported"): raise RuntimeError("المخزون المحلي ما بيه خمس صور مناسبة لهذا الموضوع؛ لم ننتج صورًا غير مرتبطة.")
     scenes=data.get("scenes",[])
     if not isinstance(scenes,list) or len(scenes)!=5: raise RuntimeError("Invalid storyboard")
-    allowed={str(x["id"]):x for x in catalog};used=set();layouts=set()
+    allowed={str(x["id"]):x for x in catalog};used=set();layouts=set();sources=[]
     for s in scenes:
         sid=str(s.get("asset_id",""))
-        if sid not in allowed or sid in used or s.get("icon") not in icons or s.get("layout") not in LAYOUTS or s["layout"] in layouts: raise RuntimeError("Storyboard assets/layouts invalid")
-        used.add(sid);layouts.add(s["layout"]);s["asset_id"]=sid
+        if s.get("icon") not in icons or s.get("layout") not in LAYOUTS or s["layout"] in layouts: raise RuntimeError("Storyboard icon/layout invalid")
+        if sid=="graphic":
+            sources.append({"kind":"original_graphic","icon":s["icon"],"source":"https://github.com/lucide-icons/lucide"})
+        else:
+            if sid not in allowed or sid in used: raise RuntimeError("Storyboard photo invalid")
+            used.add(sid);sources.append(allowed[sid])
+        layouts.add(s["layout"]);s["asset_id"]=sid
         for k,lim in (("headline",65),("caption",90),("narration",190)):
             if not isinstance(s.get(k),str) or not 1<=len(s[k].strip())<=lim: raise RuntimeError("Invalid storyboard text")
-    return scenes,[allowed[s["asset_id"]] for s in scenes]
+    return scenes,sources
+
+def prepare_visuals(scenes,folder):
+    paths=[]
+    for i,s in enumerate(scenes):
+        if s["asset_id"]!="graphic":
+            paths.append(LIB/(s["asset_id"]+".jpg"))
+            continue
+        icon=(N/"lucide-static"/"icons"/(s["icon"]+".svg")).read_text(encoding="utf-8")
+        start=icon.find("<svg");end=icon.rfind("</svg>")
+        if start<0 or end<0: raise RuntimeError("Invalid local SVG icon")
+        inner=icon[icon.index(">",start)+1:end]
+        path=folder/f"graphic-{i}.svg"
+        svg='<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1080" viewBox="0 0 1080 1080"><defs><radialGradient id="b"><stop stop-color="#35565d"/><stop offset="1" stop-color="#14252e"/></radialGradient><pattern id="g" width="70" height="70" patternUnits="userSpaceOnUse"><path d="M70 0H0V70" fill="none" stroke="#85cbbb" stroke-opacity=".18"/></pattern></defs><rect width="1080" height="1080" fill="url(#b)"/><rect width="1080" height="1080" fill="url(#g)"/><circle cx="540" cy="540" r="410" fill="none" stroke="#71ccbb" stroke-width="2" stroke-dasharray="14 18"/><circle cx="540" cy="540" r="345" fill="#193b42" stroke="#71ccbb" stroke-width="3"/><g transform="translate(300 300) scale(20)" fill="none" stroke="#f7e8c7" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round">'+inner+'</g><path d="M110 900H400M680 180H970" stroke="#e9ac67" stroke-width="8" stroke-linecap="round"/></svg>'
+        path.write_text(svg,encoding="utf-8");paths.append(path)
+    return paths
 
 def install_render_files(folder):
     shutil.copyfile(TEMPLATE,folder/"index.html")
@@ -245,7 +265,7 @@ def render(scenes,photos,audio,duration,out,notify=lambda p:None,seed=0):
         weights=[max(1,len(s["narration"].split())) for s in scenes]
         actual=[];frames=max(1,round(duration*30));bounds=[0]+[round(frames*sum(weights[:i])/sum(weights)) for i in range(1,len(weights))]+[frames]
         for i,(s,photo) in enumerate(zip(scenes,photos)):
-            p=f"photo-{i}.jpg";shutil.copyfile(photo,folder/p)
+            p=f"photo-{i}"+(".svg" if Path(photo).suffix.lower()==".svg" else ".jpg");shutil.copyfile(photo,folder/p)
             icon=f"icon-{i}.svg";shutil.copyfile(N/"lucide-static"/"icons"/(s["icon"]+".svg"),folder/icon)
             actual.append(dict(s,photo=p,icon=icon,duration=(bounds[i+1]-bounds[i])/30))
         (folder/"data.json").write_text(json.dumps({"scenes":actual,"seed":seed},ensure_ascii=False),encoding="utf-8")
@@ -288,7 +308,7 @@ def review(video,topic,scenes):
         raw=preview.read_bytes()
         if len(raw)>13_000_000: return {"pass":False,"technical":report,"reason":"Review input too large","criteria":{}}
         instruction=("You are an independent, strict Arabic motion-design reviewer. Inspect the ACTUAL attached rendered video and narration, not just the storyboard. "
-           "Use commercial social-media editorial mixed-media standards: strong hook, relevant real photos, Arabic typography, good lighting, layered design, intentional GSAP motion, actual 3D, clear transitions, natural Iraqi narration, audiovisual synchronization. "
+           "Use commercial social-media editorial mixed-media standards: strong hook, relevant real photos where appropriate and clearly illustrative original graphics otherwise, Arabic typography, good lighting, layered design, intentional GSAP motion, actual 3D, clear transitions, natural Iraqi narration, audiovisual synchronization. "
            "Do not award 9 unless the actual evidence supports it. For any criterion you cannot assess from sampled video/audio, return null. "
            "Return JSON {criteria:{criterion:{score:number_or_null,evidence:string,timestamps:[string]}},verdict:string}. Every criterion must be supplied; scores 0-10. "
            "Use these exact criteria: "+",".join(CRITERIA)+". Topic: "+topic+"; intended narration: "+" ".join(s["narration"] for s in scenes))
@@ -325,7 +345,7 @@ def produce(topic,folder,notify):
     duration=generate_narration(" ".join(s["narration"] for s in scenes),folder/"voice.wav")
     if not 4<=duration<=90: raise RuntimeError("Unexpected narration length")
     notify(40,"rendering")
-    render(scenes,[LIB/(s["asset_id"]+".jpg") for s in scenes],folder/"voice.wav",duration,folder/"draft.mp4",lambda p:notify(p,"rendering"),random.randrange(5))
+    render(scenes,prepare_visuals(scenes,folder),folder/"voice.wav",duration,folder/"draft.mp4",lambda p:notify(p,"rendering"),random.randrange(5))
     notify(85,"reviewing")
     report=review(folder/"draft.mp4",topic,scenes)
     (folder/"review.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
