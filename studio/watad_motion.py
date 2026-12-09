@@ -1,5 +1,6 @@
 """WATAD motion pilot: original animated photo collage, Fenrir and MP4."""
-import base64, io, json, math, os, random, re, shutil, subprocess, threading, uuid
+import io, json, math, os, random, re, subprocess, threading, uuid
+from functools import lru_cache
 from pathlib import Path
 from urllib.request import Request, urlopen
 from urllib.parse import urlencode, urlsplit
@@ -72,6 +73,7 @@ def photo(query, used):
             return im, {"id":hit["id"],"page":hit.get("pageURL"),"artist":hit.get("user")}
     raise RuntimeError("No distinct Pixabay photo for: "+query)
 
+@lru_cache(maxsize=40)
 def font(size):
     paths = ["/usr/share/fonts/truetype/noto/NotoSansArabic-Bold.ttf",
              "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]
@@ -238,8 +240,9 @@ def worker(job,topic):
         (folder/"plan.json").write_text(json.dumps({"scenes":scenes,"sources":sources},ensure_ascii=False),encoding="utf-8")
         stage="rendering"
         update(job,progress=55,stage=stage)
-        render(scenes,photos,folder/"voice.wav",duration,folder/"final.mp4",
+        render(scenes,photos,folder/"voice.wav",duration,folder/"rendering.mp4",
                lambda p:update(job,progress=p),int(job[:8],16))
+        (folder/"rendering.mp4").replace(folder/"final.mp4")
         update(job,progress=100,stage="done",state=1,video=f"/motion/files/{job}/final.mp4")
     except Exception as e:
         message=str(e) if isinstance(e,RuntimeError) else type(e).__name__
