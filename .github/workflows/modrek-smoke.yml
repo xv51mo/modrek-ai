@@ -24,7 +24,7 @@ jobs:
           exit 1
       - name: Render original local test material
         run: |
-          docker exec modrek-smoke ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=360x640:rate=24 -t 12 -c:v libx264 -pix_fmt yuv420p -y /tmp/modrek-source.mp4
+          docker exec modrek-smoke ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=720x1280:rate=24 -t 12 -c:v libx264 -pix_fmt yuv420p -y /tmp/modrek-source.mp4
           docker cp modrek-smoke:/tmp/modrek-source.mp4 /tmp/modrek-source.mp4
           python3 studio/smoke-test.py
       - name: Check final video and audio streams
