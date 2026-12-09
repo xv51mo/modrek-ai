@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: modrek-ai-engine
+    runtime: docker
+    plan: free
+    dockerfilePath: ./studio/render.Dockerfile
+    dockerContext: ./studio
+    autoDeployTrigger: off
+    healthCheckPath: /health
+    envVars:
+      - key: GROQ_API_KEY
+        sync: false
+      - key: PEXELS_API_KEY
+        sync: false
+      - key: MODREK_PASSWORD
+        sync: false
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-20b
