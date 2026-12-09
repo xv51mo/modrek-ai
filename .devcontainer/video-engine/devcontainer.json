@@ -1,0 +1,33 @@
+{
+  "name": "MODREK Video Engine (MoneyPrinterTurbo)",
+  "image": "ghcr.io/harry0703/moneyprinterturbo:latest",
+  "overrideCommand": true,
+  "remoteUser": "root",
+  "forwardPorts": [
+    8080
+  ],
+  "portsAttributes": {
+    "8080": {
+      "label": "MODREK Studio",
+      "onAutoForward": "openBrowser",
+      "protocol": "http"
+    }
+  },
+  "otherPortsAttributes": {
+    "onAutoForward": "ignore"
+  },
+  "postStartCommand": "bash .devcontainer/start-modrek.sh",
+  "secrets": {
+    "GROQ_API_KEY": {
+      "description": "مفتاح Groq لكتابة السيناريو",
+      "documentationUrl": "https://console.groq.com/keys"
+    },
+    "PEXELS_API_KEY": {
+      "description": "مفتاح Pexels للقطات الفيديو",
+      "documentationUrl": "https://www.pexels.com/api/"
+    },
+    "MODREK_PASSWORD": {
+      "description": "كلمة مرور خاصة للاستوديو، 12 حرفاً على الأقل"
+    }
+  }
+}
