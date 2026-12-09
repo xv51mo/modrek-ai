@@ -271,6 +271,9 @@ def worker(job,topic):
         result=produce(topic,folder,notify)
         if result.get("pass") is True and (folder/"final.mp4").is_file():
             update(job,progress=100,stage="done",state=1,review=result,video=f"/motion/files/{job}/final.mp4")
+        elif result.get("review_status")=="unavailable":
+            update(job,progress=100,stage="review_unavailable",state=-1,review=result,
+                   error="الفيديو محفوظ، لكن خدمة التقييم غير متاحة. لم يحصل على درجة بعد.")
         else:
             update(job,progress=100,stage="rejected",state=-1,review=result,
                    error="الفيديو لم يجتز مراجعة الجودة؛ لم يتم إتاحته للتحميل. "+str(result.get("reason","")))
@@ -285,6 +288,8 @@ def completed_state(job):
         review=json.loads((ROOT/job/"review.json").read_text(encoding="utf-8"))
         if review.get("pass") is True and (ROOT/job/"final.mp4").is_file():
             return {"state":1,"progress":100,"stage":"done","review":review,"video":f"/motion/files/{job}/final.mp4"}
+        if review.get("review_status")=="unavailable" or (not review.get("criteria") and str(review.get("reason","")).startswith("Gemini review HTTP")):
+            return {"state":-1,"progress":100,"stage":"review_unavailable","review":review,"error":"الفيديو محفوظ، لكن التقييم غير متاح. لم يحصل على درجة بعد."}
         return {"state":-1,"progress":100,"stage":"rejected","review":review,"error":"الفيديو لم يجتز مراجعة الجودة"}
     except (OSError,ValueError,TypeError):
         return {}
@@ -293,7 +298,7 @@ HTML="""<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta nam
 *{box-sizing:border-box}body{background:#1c1c1c;color:#f6f6f4;margin:0;font:16px system-ui,sans-serif}main{max-width:740px;margin:0 auto;padding:24px}header{text-align:center;padding-top:12vh}header b{font-size:38px;color:#36cfb9}header div{font-size:18px;font-weight:700}header small{font-size:11px;letter-spacing:4px}h1{text-align:center;font-size:clamp(28px,6vw,42px);margin:34px 0}form{background:#292929;border:1px solid #444;border-radius:22px;padding:15px}textarea{width:100%;height:108px;border:0;resize:vertical;outline:0;background:none;color:inherit;font:inherit;padding:10px}footer{display:flex;justify-content:space-between;align-items:center;color:#aaa}button{cursor:pointer;border:0;border-radius:100%;background:#36cfb9;color:#142e2a;width:46px;height:46px;font-size:25px}button:disabled{opacity:.5}section{margin:24px 0}progress{width:100%;accent-color:#36cfb9}video{display:block;width:100%;max-height:65vh;background:#111;border-radius:16px}a{color:#36cfb9}small{color:#aaa}#msg{overflow-wrap:anywhere}
 </style><main><header><b>W</b><div>وتد تك</div><small>WATAD TECH</small></header><h1>شنو نصنع اليوم؟</h1><form id="form"><textarea id="topic" required maxlength="1200" placeholder="اكتب فكرتك هنا..."></textarea><footer><span>فيديو +</span><button id="go" aria-label="إنتاج الفيديو">↑</button></footer></form><section id="status" hidden><p id="msg" role="status"></p><progress id="progress" max="100" value="0"></progress></section><section id="review" hidden><h3>نتيجة مراجعة الجودة الآلية</h3><div id="scores"></div><small>تقييم آلي للفيديو المصدّر، وليس ضمانًا لجودة بشرية 9/10.</small></section><section id="result" hidden><video id="video" controls playsinline></video><p><a id="download" download="watad.mp4">تحميل الفيديو</a> · <a id="sources">مصادر الصور</a></p></section><p><small>WATAD V3 · Fenrir · GSAP · Three.js</small></p></main><script>
 const csrf="__MODREK_CSRF_TOKEN__", $=s=>document.getElementById(s);let busy=false;
-const labels={planning:"كتابة السيناريو",voice:"توليد صوت Fenrir",photos:"جلب الصور",rendering:"المونتاج والتحريك",reviewing:"مراجعة بصرية وصوتية",rejected:"لم يجتز الجودة",done:"اجتاز المراجعة الآلية"};
+const labels={planning:"كتابة السيناريو",voice:"توليد صوت Fenrir",photos:"جلب الصور",rendering:"المونتاج والتحريك",reviewing:"مراجعة بصرية وصوتية",review_unavailable:"التقييم غير متاح",rejected:"لم يجتز الجودة",done:"اجتاز المراجعة الآلية"};
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 function lock(v){busy=v;$("go").disabled=v}
 async function req(url,opts={}){const r=await fetch(url,{...opts,cache:"no-store",credentials:"same-origin",headers:{"Content-Type":"application/json","X-MODREK-CSRF":csrf}});const d=await r.json();if(!r.ok){const e=Error(d.error||"HTTP "+r.status);e.status=r.status;throw e}return d}
@@ -305,7 +310,7 @@ if(d.state===-1){$("result").hidden=true;localStorage.removeItem("watadMotionJob
 if(d.state===1){$("video").src=d.video;$("download").href=d.video+"?download=1";$("sources").href="/motion/files/"+id+"/plan.json";$("result").hidden=false;if(d.graphic_scenes)show("الفيديو جاهز — "+d.graphic_scenes+" مشهد برسوم بديلة");return}
 await pause(4000)}show("المهمة مستمرة؛ حدّث الصفحة لمتابعتها.")}catch(e){show(e.message)}finally{lock(false)}}
 $("form").onsubmit=async e=>{e.preventDefault();if(busy)return;lock(true);$("result").hidden=true;$("review").hidden=true;$("progress").value=0;show("بدء الإنتاج…");try{let d=await req("/motion/jobs",{method:"POST",body:JSON.stringify({topic:$("topic").value.trim()})});localStorage.setItem("watadMotionJob",d.id);await follow(d.id)}catch(e){show(e.message);lock(false)}};
-let last=localStorage.getItem("watadMotionJob");if(last)follow(last);
+let last=new URLSearchParams(location.search).get("job")||localStorage.getItem("watadMotionJob");if(last&&/^[a-f0-9]{32}$/.test(last))follow(last);
 </script></html>"""
 
 async def route(scope,receive,send,csrf):
@@ -334,7 +339,7 @@ async def route(scope,receive,send,csrf):
     elif req.method=="GET" and (m:=re.fullmatch(r"/motion/jobs/([a-f0-9]{32})",path)):
         job=m.group(1)
         with LOCK: state=JOBS.get(job,{}).copy()
-        if not state: state=completed_state(job)
+        if not state or state.get("state")!=4: state=completed_state(job) or state
         response=JSONResponse(state or {"error":"المهمة غير موجودة أو توقفت بعد إعادة التشغيل"},status_code=200 if state else 404)
     elif req.method in ("GET","HEAD") and (m:=re.fullmatch(r"/motion/files/([a-f0-9]{32})/(final\.mp4|plan\.json)",path)):
         p=ROOT/m.group(1)/m.group(2)
