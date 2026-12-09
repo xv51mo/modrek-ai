@@ -9,7 +9,7 @@ from starlette.requests import Request as WebRequest
 from starlette.responses import HTMLResponse, JSONResponse, FileResponse
 from fenrir_voice import generate_narration
 
-ROOT = Path("/MoneyPrinterTurbo/storage/watad-motion")
+ROOT = Path("/MoneyPrinterTurbo/storage/watad-v3")
 W,H,FPS = 540,960,30
 LOCK = threading.Lock()
 JOBS = {}
@@ -260,56 +260,51 @@ def update(job,**fields):
 
 def worker(job,topic):
     global ACTIVE
-    stage="planning"
     folder=ROOT/job
+    stage="planning"
     try:
-        folder.mkdir(parents=True,exist_ok=False)
-        update(job,progress=8,stage=stage)
-        scenes=plan(topic)
-        stage="voice"
-        update(job,progress=20,stage=stage)
-        script=" ".join(s["narration"] for s in scenes)
-        duration=generate_narration(script,folder/"voice.wav")
-        if not 3<=duration<=120: raise RuntimeError("Unexpected narration length")
-        stage="photos"
-        update(job,progress=35,stage=stage)
-        used=set();photos=[];sources=[]
-        for index,s in enumerate(scenes):
-            im,src=photo(s["query"],used)
-            photos.append(im if im is not None else graphic_photo(index))
-            sources.append(src)
-            update(job,progress=35+int(18*(index+1)/len(scenes)))
-        if not any(src.get("kind")=="photo" for src in sources):
-            raise RuntimeError("Pixabay: no downloadable photographs across the scene searches; check image CDN access")
-        update(job,graphic_scenes=sum(src.get("kind")=="original_graphic" for src in sources))
-        (folder/"plan.json").write_text(json.dumps({"scenes":scenes,"sources":sources},ensure_ascii=False),encoding="utf-8")
-        stage="rendering"
-        update(job,progress=55,stage=stage)
-        render(scenes,photos,folder/"voice.wav",duration,folder/"rendering.mp4",
-               lambda p:update(job,progress=p),int(job[:8],16))
-        (folder/"rendering.mp4").replace(folder/"final.mp4")
-        update(job,progress=100,stage="done",state=1,video=f"/motion/files/{job}/final.mp4")
+        from watad_v3 import produce
+        def notify(progress,new_stage):
+            nonlocal stage
+            stage=new_stage
+            update(job,progress=progress,stage=stage)
+        result=produce(topic,folder,notify)
+        if result.get("pass") is True and (folder/"final.mp4").is_file():
+            update(job,progress=100,stage="done",state=1,review=result,video=f"/motion/files/{job}/final.mp4")
+        else:
+            update(job,progress=100,stage="rejected",state=-1,review=result,
+                   error="الفيديو لم يجتز مراجعة الجودة؛ لم يتم إتاحته للتحميل. "+str(result.get("reason","")))
     except Exception as e:
         message=str(e) if isinstance(e,RuntimeError) else type(e).__name__
         update(job,state=-1,stage=stage,error=message[:250])
     finally:
         with LOCK: ACTIVE=None
 
+def completed_state(job):
+    try:
+        review=json.loads((ROOT/job/"review.json").read_text(encoding="utf-8"))
+        if review.get("pass") is True and (ROOT/job/"final.mp4").is_file():
+            return {"state":1,"progress":100,"stage":"done","review":review,"video":f"/motion/files/{job}/final.mp4"}
+        return {"state":-1,"progress":100,"stage":"rejected","review":review,"error":"الفيديو لم يجتز مراجعة الجودة"}
+    except (OSError,ValueError,TypeError):
+        return {}
+
 HTML="""<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>وتد تك | WATAD TECH</title><style>
 *{box-sizing:border-box}body{background:#1c1c1c;color:#f6f6f4;margin:0;font:16px system-ui,sans-serif}main{max-width:740px;margin:0 auto;padding:24px}header{text-align:center;padding-top:12vh}header b{font-size:38px;color:#36cfb9}header div{font-size:18px;font-weight:700}header small{font-size:11px;letter-spacing:4px}h1{text-align:center;font-size:clamp(28px,6vw,42px);margin:34px 0}form{background:#292929;border:1px solid #444;border-radius:22px;padding:15px}textarea{width:100%;height:108px;border:0;resize:vertical;outline:0;background:none;color:inherit;font:inherit;padding:10px}footer{display:flex;justify-content:space-between;align-items:center;color:#aaa}button{cursor:pointer;border:0;border-radius:100%;background:#36cfb9;color:#142e2a;width:46px;height:46px;font-size:25px}button:disabled{opacity:.5}section{margin:24px 0}progress{width:100%;accent-color:#36cfb9}video{display:block;width:100%;max-height:65vh;background:#111;border-radius:16px}a{color:#36cfb9}small{color:#aaa}#msg{overflow-wrap:anywhere}
-</style><main><header><b>W</b><div>وتد تك</div><small>WATAD TECH</small></header><h1>شنو نصنع اليوم؟</h1><form id="form"><textarea id="topic" required maxlength="1200" placeholder="اكتب فكرتك هنا..."></textarea><footer><span>فيديو +</span><button id="go" aria-label="إنتاج الفيديو">↑</button></footer></form><section id="status" hidden><p id="msg" role="status"></p><progress id="progress" max="100" value="0"></progress></section><section id="result" hidden><video id="video" controls playsinline></video><p><a id="download" download="watad.mp4">تحميل الفيديو</a> · <a id="sources">مصادر الصور</a></p></section><p><small>نسخة موشن تجريبية · Fenrir · 9:16</small></p></main><script>
+</style><main><header><b>W</b><div>وتد تك</div><small>WATAD TECH</small></header><h1>شنو نصنع اليوم؟</h1><form id="form"><textarea id="topic" required maxlength="1200" placeholder="اكتب فكرتك هنا..."></textarea><footer><span>فيديو +</span><button id="go" aria-label="إنتاج الفيديو">↑</button></footer></form><section id="status" hidden><p id="msg" role="status"></p><progress id="progress" max="100" value="0"></progress></section><section id="review" hidden><h3>نتيجة مراجعة الجودة الآلية</h3><div id="scores"></div><small>تقييم آلي للفيديو المصدّر، وليس ضمانًا لجودة بشرية 9/10.</small></section><section id="result" hidden><video id="video" controls playsinline></video><p><a id="download" download="watad.mp4">تحميل الفيديو</a> · <a id="sources">مصادر الصور</a></p></section><p><small>WATAD V3 · Fenrir · GSAP · Three.js</small></p></main><script>
 const csrf="__MODREK_CSRF_TOKEN__", $=s=>document.getElementById(s);let busy=false;
-const labels={planning:"كتابة السيناريو",voice:"توليد صوت Fenrir",photos:"جلب الصور",rendering:"المونتاج والتحريك",done:"الفيديو جاهز"};
+const labels={planning:"كتابة السيناريو",voice:"توليد صوت Fenrir",photos:"جلب الصور",rendering:"المونتاج والتحريك",reviewing:"مراجعة بصرية وصوتية",rejected:"لم يجتز الجودة",done:"اجتاز المراجعة الآلية"};
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 function lock(v){busy=v;$("go").disabled=v}
 async function req(url,opts={}){const r=await fetch(url,{...opts,cache:"no-store",credentials:"same-origin",headers:{"Content-Type":"application/json","X-MODREK-CSRF":csrf}});const d=await r.json();if(!r.ok){const e=Error(d.error||"HTTP "+r.status);e.status=r.status;throw e}return d}
 function show(s){$("status").hidden=false;$("msg").textContent=s}
 async function follow(id){lock(true);try{for(let i=0;i<360;i++){let d;try{d=await req("/motion/jobs/"+id)}catch(e){if(e.status===404){localStorage.removeItem("watadMotionJob");throw e}if(i>5)throw e;show("إعادة الاتصال…");await pause(4000);continue}
 $("progress").value=d.progress||0;show((labels[d.stage]||d.stage)+" — "+d.progress+"%");
-if(d.state===-1)throw Error(d.error||"فشل الإنتاج");
-if(d.state===1){$("video").src=d.video;$("download").href=d.video;$("sources").href="/motion/files/"+id+"/plan.json";$("result").hidden=false;if(d.graphic_scenes)show("الفيديو جاهز — "+d.graphic_scenes+" مشهد برسوم بديلة");return}
+if(d.review){$("review").hidden=false;$("scores").replaceChildren();for(const [k,v] of Object.entries(d.review.criteria||{})){const p=document.createElement("p");p.textContent=k+": "+(v.score===null?"غير مقيّم":v.score+"/10")+" — "+v.evidence+" ("+(v.timestamps||[]).join(", ")+")";$("scores").append(p)}if(d.review.reason){const p=document.createElement("p");p.textContent=d.review.reason;$("scores").append(p)}}
+if(d.state===-1){$("result").hidden=true;localStorage.removeItem("watadMotionJob");throw Error(d.error||"فشل الإنتاج")}
+if(d.state===1){$("video").src=d.video;$("download").href=d.video+"?download=1";$("sources").href="/motion/files/"+id+"/plan.json";$("result").hidden=false;if(d.graphic_scenes)show("الفيديو جاهز — "+d.graphic_scenes+" مشهد برسوم بديلة");return}
 await pause(4000)}show("المهمة مستمرة؛ حدّث الصفحة لمتابعتها.")}catch(e){show(e.message)}finally{lock(false)}}
-$("form").onsubmit=async e=>{e.preventDefault();if(busy)return;lock(true);$("result").hidden=true;$("progress").value=0;show("بدء الإنتاج…");try{let d=await req("/motion/jobs",{method:"POST",body:JSON.stringify({topic:$("topic").value.trim()})});localStorage.setItem("watadMotionJob",d.id);await follow(d.id)}catch(e){show(e.message);lock(false)}};
+$("form").onsubmit=async e=>{e.preventDefault();if(busy)return;lock(true);$("result").hidden=true;$("review").hidden=true;$("progress").value=0;show("بدء الإنتاج…");try{let d=await req("/motion/jobs",{method:"POST",body:JSON.stringify({topic:$("topic").value.trim()})});localStorage.setItem("watadMotionJob",d.id);await follow(d.id)}catch(e){show(e.message);lock(false)}};
 let last=localStorage.getItem("watadMotionJob");if(last)follow(last);
 </script></html>"""
 
@@ -339,13 +334,14 @@ async def route(scope,receive,send,csrf):
     elif req.method=="GET" and (m:=re.fullmatch(r"/motion/jobs/([a-f0-9]{32})",path)):
         job=m.group(1)
         with LOCK: state=JOBS.get(job,{}).copy()
-        if not state and (ROOT/job/"final.mp4").is_file():
-            state={"state":1,"progress":100,"stage":"done","video":f"/motion/files/{job}/final.mp4"}
+        if not state: state=completed_state(job)
         response=JSONResponse(state or {"error":"المهمة غير موجودة أو توقفت بعد إعادة التشغيل"},status_code=200 if state else 404)
     elif req.method in ("GET","HEAD") and (m:=re.fullmatch(r"/motion/files/([a-f0-9]{32})/(final\.mp4|plan\.json)",path)):
         p=ROOT/m.group(1)/m.group(2)
-        with LOCK: state=JOBS.get(m.group(1),{}).get("state")
-        response=FileResponse(p) if p.is_file() and state not in (4,-1) else JSONResponse({"error":"File unavailable"},status_code=404)
+        state=completed_state(m.group(1))
+        if p.is_file() and state.get("state")==1:
+            response=FileResponse(p,filename="watad.mp4") if p.suffix==".mp4" and req.query_params.get("download")=="1" else FileResponse(p)
+        else: response=JSONResponse({"error":"File unavailable or review failed"},status_code=404)
     else: response=JSONResponse({"error":"Not found"},status_code=404)
     await response(scope,receive,send)
 
