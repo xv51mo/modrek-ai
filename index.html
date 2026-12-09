@@ -64,7 +64,7 @@ canvas#reelCanvas { width: 100%; height: 100%; display: block; }
           <input id="apiKeyInput" type="password" class="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white" placeholder="Gemini API key" dir="ltr" />
         </section>
 
-        <div class="flex flex-wrap items-center gap-3"><button id="testKey" type="button" class="rounded-xl border border-teal-500 px-3 py-2 text-xs text-teal-300">فحص اتصال Gemini</button><span class="text-xs text-slate-400">الإصدار 3</span></div>
+        <div class="flex flex-wrap items-center gap-3"><button id="testKey" type="button" class="rounded-xl border border-teal-500 px-3 py-2 text-xs text-teal-300">فحص اتصال Gemini</button><span class="text-xs text-slate-400">الإصدار 4</span></div>
         <!-- Prompt & Mode -->
         <section class="panel p-4 space-y-3 border-teal-500/30">
           <label for="topicInput" class="block text-sm font-extrabold text-white">اكتب الموضوع أو الأمر الكامل للفيديو:</label>
@@ -174,12 +174,36 @@ canvas#reelCanvas { width: 100%; height: 100%; display: block; }
     if (!key) { setProgress('أدخل مفتاح Gemini أولاً'); return; }
     try {
       setProgress('جاري فحص المفتاح...');
-      const res = await fetch(BASE + '/models?pageSize=100', { headers: { 'x-goog-api-key': key } });
+      const res = await checkedFetch('فحص اتصال Gemini', BASE + '/models?pageSize=100', { headers: { 'x-goog-api-key': key } }, 20000);
       if (!res.ok) throw await apiError(res, 'فحص المفتاح');
       const data = await res.json();
-      setProgress('نجح الاتصال بواجهة Gemini. النماذج الظاهرة: ' + (data.models || []).length + '. قد تتطلب بعض النماذج فوترة أو صلاحيات إضافية.');
+      const models = (data.models || []).filter(m => m.supportedGenerationMethods?.includes('generateContent'));
+      const model = models.find(m => m.name === 'models/gemini-flash-latest') || models.find(m => m.name === 'models/gemini-2.5-flash') || models.find(m => /flash/.test(m.name) && !/tts|image|robotics|live|audio/i.test(m.name));
+      if (!model) throw new Error('نجح الاتصال لكن لا يظهر نموذج نصي Flash متاح لهذا المفتاح.');
+      const test = await checkedFetch('اختبار توليد النص', BASE + '/' + model.name + ':generateContent', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify({ contents: [{ parts: [{ text: 'Reply with OK.' }] }] }) }, 30000);
+      if (!test.ok) throw await apiError(test, 'اختبار توليد النص');
+      setProgress('نجح فحص المفتاح وتوليد النص: ' + model.name + '. الصوت والصور والفيديو لها صلاحيات وحصص منفصلة.');
     } catch (err) { setProgress(err.message); }
   });
+  async function checkedFetch(stage, url, options = {}, timeout = 120000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
+    try {
+      return await fetch(url, { ...options, signal: controller.signal, cache: 'no-store', referrerPolicy: 'no-referrer' });
+    } catch (err) {
+      if (err.name === 'AbortError') throw new Error(stage + ': انتهت مهلة الاتصال بالخدمة.');
+      throw new Error(stage + ': تعذر الاتصال بخدمة Google من المتصفح (شبكة أو CORS). افتح الموقع في Safari مباشرة وجرّب فحص الاتصال أو شبكة أخرى.');
+    } finally { clearTimeout(timer); }
+  }
+  async function generateAllImages(key, scenes) {
+    const images = [];
+    for (let i = 0; i < scenes.length; i++) {
+      setProgress('توليد المشهد ' + (i + 1) + ' / ' + scenes.length);
+      try { images.push(await generateImagen(key, scenes[i].image_prompt)); }
+      catch (err) { throw new Error('المشهد ' + (i + 1) + ': ' + err.message); }
+    }
+    return images;
+  }
   const audioGraphs = new WeakMap();
   let audioContext, exporting = false;
   async function apiError(res, label) {
@@ -252,12 +276,12 @@ canvas#reelCanvas { width: 100%; height: 100%; display: block; }
     for (const model of models) {
       const url = BASE + '/models/' + model + ':generateContent';
       const headers = { 'Content-Type': 'application/json', 'x-goog-api-key': key };
-      let res = await fetch(url, { method: 'POST', headers, body: JSON.stringify({ ...body, generationConfig: { responseMimeType: 'application/json' } }) });
+      let res = await checkedFetch('كتابة السيناريو Gemini', url, { method: 'POST', headers, body: JSON.stringify({ ...body, generationConfig: { responseMimeType: 'application/json' } }) });
       if (res.status === 400) {
         const error = await res.clone().json().catch(() => ({}));
         const msg = error.error?.message || '';
         if (error.error?.status === 'INVALID_ARGUMENT' && !/api.key|credential|billing|location|region|country|permission/i.test(msg) && !error.error?.details?.some(d => d.reason === 'API_KEY_INVALID')) {
-          res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
+          res = await checkedFetch('كتابة السيناريو Gemini', url, { method: 'POST', headers, body: JSON.stringify(body) });
         }
       }
       if (res.status === 404) { lastError = await apiError(res, model); continue; }
@@ -272,7 +296,7 @@ canvas#reelCanvas { width: 100%; height: 100%; display: block; }
   }
 
   async function generateFenrirAudio(key, text) {
-    const res = await fetch(`${BASE}/models/gemini-2.5-flash-preview-tts:generateContent`, {
+    const res = await checkedFetch('الصوت Fenrir', `${BASE}/models/gemini-2.5-flash-preview-tts:generateContent`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
       body: JSON.stringify({
@@ -290,7 +314,7 @@ canvas#reelCanvas { width: 100%; height: 100%; display: block; }
   }
 
   async function generateImagen(key, promptText) {
-    const res = await fetch(`${BASE}/models/imagen-3.0-generate-002:predict`, {
+    const res = await checkedFetch('الصور Imagen', `${BASE}/models/imagen-3.0-generate-002:predict`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
       body: JSON.stringify({ instances: [{ prompt: promptText }], parameters: { sampleCount: 1, aspectRatio: '9:16' } })
@@ -308,7 +332,7 @@ canvas#reelCanvas { width: 100%; height: 100%; display: block; }
   }
 
   async function generateVeoVideo(key, veoPrompt) {
-    const startRes = await fetch(`${BASE}/models/veo-3.1-generate-preview:predictLongRunning`, {
+    const startRes = await checkedFetch('طلب فيديو Veo', `${BASE}/models/veo-3.1-generate-preview:predictLongRunning`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
       body: JSON.stringify({ instances: [{ prompt: veoPrompt }], parameters: { aspectRatio: '9:16', sampleCount: 1 } })
@@ -318,14 +342,14 @@ canvas#reelCanvas { width: 100%; height: 100%; display: block; }
     const opName = op.name;
     for (let i = 0; i < 30; i++) {
       await new Promise(r => setTimeout(r, 6000));
-      const pollRes = await fetch(`${BASE}/${opName}`, { headers: { 'x-goog-api-key': key } });
+      const pollRes = await checkedFetch('متابعة فيديو Veo', `${BASE}/${opName}`, { headers: { 'x-goog-api-key': key } }, 30000);
       if (!pollRes.ok) throw await apiError(pollRes, 'Veo status');
       const status = await pollRes.json();
       if (status.error) throw new Error(status.error.message || 'Veo generation failed');
       if (status.done) {
         const uri = status.response?.generateVideoResponse?.generatedSamples?.[0]?.video?.uri;
         if (!uri) throw new Error('No video URI');
-        const vidRes = await fetch(uri, { headers: { 'x-goog-api-key': key } });
+        const vidRes = await checkedFetch('تنزيل فيديو Veo', uri, { headers: { 'x-goog-api-key': key } });
         if (!vidRes.ok) throw await apiError(vidRes, 'Veo download');
         const blob = await vidRes.blob();
         const vid = document.createElement('video');
@@ -371,12 +395,12 @@ canvas#reelCanvas { width: 100%; height: 100%; display: block; }
           setProgress('3/3: جاري توليد فيديو AI حقيقي عبر Veo 3.1...');
           state.videoEl = await generateVeoVideo(key, plan.veo_prompt);
         } catch (veoErr) {
-          setProgress('3/3: تعذر Veo على المفتاح، جاري توليد 5 مشاهد Imagen 3...');
-          state.images = await Promise.all(plan.scenes.map(s => generateImagen(key, s.image_prompt)));
+          setProgress('تعذر Veo: ' + veoErr.message + ' — الانتقال إلى Imagen');
+          state.images = await generateAllImages(key, plan.scenes);
         }
       } else {
         setProgress('3/3: جاري توليد 5 مشاهد AI عبر Imagen 3...');
-        state.images = await Promise.all(plan.scenes.map(s => generateImagen(key, s.image_prompt)));
+        state.images = await generateAllImages(key, plan.scenes);
       }
 
       state.currentTime = 0;
