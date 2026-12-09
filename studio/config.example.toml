@@ -1,0 +1,17 @@
+listen_host = "0.0.0.0"
+listen_port = 8080
+[app]
+llm_provider = "groq"
+groq_api_key = ""
+groq_base_url = "https://api.groq.com/openai/v1"
+groq_model_name = "openai/gpt-oss-20b"
+video_source = "pexels"
+pexels_api_keys = []
+endpoint = ""
+max_concurrent_tasks = 1
+max_queued_tasks = 3
+tls_verify = true
+enable_redis = false
+subtitle_provider = "edge"
+[ui]
+language = "en"
