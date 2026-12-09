@@ -203,6 +203,34 @@ def request_storyboard(system, topic):
             pass
     raise RuntimeError("Groq لم يرجع سيناريو JSON كاملاً؛ لم يبدأ تصدير الفيديو.")
 
+def normalize_scene_design(scene, icons, used_layouts):
+    """Resolve harmless naming differences; assign layouts locally, not by model guess."""
+    if not isinstance(scene,dict): raise RuntimeError("Invalid storyboard scene")
+    icons=set(icons)
+    raw=str(scene.get("icon","")).strip()
+    raw=re.sub(r"([a-z0-9])([A-Z])",r"\1-\2",raw).lower()
+    raw=re.sub(r"[^a-z0-9-]+","-",raw).strip("-")
+    raw=re.sub(r"^(lucide-icon-|lucide-|icon-)|( -icon|-icon|-svg)$","",raw).strip("-")
+    aliases={"ai":"brain-circuit","artificial-intelligence":"brain-circuit","robot":"bot","chat":"message-circle","chatgpt":"bot","checkmark":"check","settings-gear":"settings","gear":"settings","computer":"monitor","laptop-computer":"laptop","mobile":"smartphone","phone-mobile":"smartphone","document":"file-text","documents":"files","calendar-days":"calendar","bulb":"lightbulb","search-icon":"search","analytics":"chart-no-axes-combined","bar-chart":"chart-no-axes-column","shield-checkmark":"shield-check","microphone":"mic","magic-wand":"wand-sparkles","translate":"languages","translation":"languages","notes":"notebook-pen","writing":"pen-line","image-generation":"image","automation":"workflow","code-brackets":"code"}
+    candidates=[raw,aliases.get(raw,""),raw.removesuffix("s")]
+    # Only use known, whole-word semantic matches. No random fuzzy icon substitution.
+    icon=next((x for x in candidates if x in icons),None)
+    if icon is None:
+        words=str(scene.get("headline",""))+" "+str(scene.get("caption",""))+" "+str(scene.get("narration",""))
+        semantic=[(("ترجم","ترجمة","لغات"),"languages"),(("كتابة","اكتب","رسالة","مقال"),"file-text"),(("صورة","صور","تصميم"),"image"),(("جدول","موعد","مواعيد","تنظيم"),"calendar"),(("برمج","كود"),"code"),(("خصوصية","أمان","حماية"),"shield-check"),(("بحث","ابحث"),"search"),(("صوت","تسجيل"),"mic"),(("هاتف","موبايل","جوال"),"smartphone"),(("فيديو","مونتاج"),"video"),(("ذكاء","روبوت"),"bot"),(("تعلم","دراسة","تلخيص"),"book-open")]
+        icon=next((name for terms,name in semantic if name in icons and any(t in words for t in terms)),None)
+    if icon is None:
+        # Neutral ornament, not a claim that a specific object was shown.
+        icon=next((x for x in ("circle","sparkles","square") if x in icons),None)
+    if icon is None: raise RuntimeError("Local neutral design icons missing")
+    layout=str(scene.get("layout","")).strip().lower()
+    if layout not in LAYOUTS or layout in used_layouts:
+        layout=next((x for x in LAYOUTS if x not in used_layouts),None)
+    if layout is None: raise RuntimeError("Too many storyboard scenes")
+    scene["icon"]=icon;scene["layout"]=layout
+    used_layouts.add(layout)
+    return scene
+
 def plan(topic):
     catalog=read_catalog()
     icons=available_icons()
@@ -229,14 +257,15 @@ def plan(topic):
     if not isinstance(scenes,list) or len(scenes)!=5: raise RuntimeError("Invalid storyboard")
     allowed={str(x["id"]):x for x in catalog};used=set();layouts=set();sources=[]
     for s in scenes:
-        sid=str(s.get("asset_id",""))
-        if s.get("icon") not in icons or s.get("layout") not in LAYOUTS or s["layout"] in layouts: raise RuntimeError("Storyboard icon/layout invalid")
+        normalize_scene_design(s,icons,layouts)
+        sid=str(s.get("asset_id","")).strip()
+        if sid.lower()=="graphic" or sid not in allowed or sid in used: sid="graphic"
         if sid=="graphic":
             sources.append({"kind":"original_graphic","icon":s["icon"],"source":"https://github.com/lucide-icons/lucide"})
         else:
             if sid not in allowed or sid in used: raise RuntimeError("Storyboard photo invalid")
             used.add(sid);sources.append(allowed[sid])
-        layouts.add(s["layout"]);s["asset_id"]=sid
+        s["asset_id"]=sid
         for k,lim in (("headline",65),("caption",90),("narration",190)):
             if not isinstance(s.get(k),str) or not 1<=len(s[k].strip())<=lim: raise RuntimeError("Invalid storyboard text")
     return scenes,sources
@@ -367,6 +396,15 @@ def produce(topic,folder,notify):
     return report
 
 def self_test():
+    used=set()
+    demo_icons=["brain-circuit","file-text","circle","cpu"]
+    a=normalize_scene_design({"icon":"BrainCircuit","layout":"cover"},demo_icons,used)
+    b=normalize_scene_design({"icon":"nonexistent","layout":"cover","headline":"كتابة رسالة"},demo_icons,used)
+    d=normalize_scene_design({"icon":"unknown","layout":"not-a-layout"},demo_icons,used)
+    assert a["icon"]=="brain-circuit" and a["layout"]=="cover"
+    assert b["icon"]=="file-text" and b["layout"]=="cutout"
+    assert d["icon"]=="circle" and d["layout"]=="diagram"
+    print("STORYBOARD NORMALIZATION TEST OK")
     with tempfile.TemporaryDirectory() as tmp:
         p=Path(tmp);img=Image.new("RGB",(1000,1000),"#4b6262");ImageDraw.Draw(img).ellipse((200,200,800,800),fill="#f3d39e");img.save(p/"photo.jpg")
         subprocess.run(["ffmpeg","-y","-v","error","-f","lavfi","-i","sine=frequency=500:sample_rate=24000","-t","1",str(p/"audio.wav")],check=True)
