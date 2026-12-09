@@ -357,9 +357,9 @@ def review(video,topic,scenes):
            "Use these exact criteria: "+",".join(CRITERIA)+". Topic: "+topic+"; intended narration: "+" ".join(s["narration"] for s in scenes))
         from time import sleep
         preferred=os.environ.get("GEMINI_REVIEW_MODEL","gemini-4-hydrogen").strip()
-        if preferred not in ("gemini-4-hydrogen","gemini-3.8-flash","gemini-3.6-flash"):
+        if preferred not in ("gemini-4-hydrogen","gemini-3.8-flash","gemini-3.6-flash","gemini-3.5-flash-lite"):
             raise RuntimeError("Unsupported Gemini review model")
-        models=list(dict.fromkeys([preferred,"gemini-4-hydrogen","gemini-3.8-flash"]))
+        models=list(dict.fromkeys([preferred,"gemini-3.5-flash-lite","gemini-4-hydrogen","gemini-3.8-flash"]))
         payload={"contents":[{"parts":[{"inlineData":{"mimeType":"video/mp4","data":base64.b64encode(raw).decode()}},{"text":instruction}]}],
                  "generationConfig":{"responseMimeType":"application/json","maxOutputTokens":8192}}
         scores=None
@@ -372,6 +372,17 @@ def review(video,topic,scenes):
                 attempts.append({"model":model,"http":r.status_code})
                 if not r.ok:
                     reason=f"Gemini review HTTP {r.status_code}"
+                    # A tiny text-only diagnostic distinguishes model capacity from media processing.
+                    # Never use its answer as a review or send the video again for this probe.
+                    if r.status_code==503 and model=="gemini-3.5-flash-lite":
+                        try:
+                            probe=requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                                headers={"x-goog-api-key":os.environ["GEMINI_API_KEY"]},
+                                json={"contents":[{"parts":[{"text":"Reply OK."}]}],"generationConfig":{"maxOutputTokens":128}},
+                                timeout=(10,30))
+                            attempts[-1]["text_probe_http"]=probe.status_code
+                        except requests.RequestException:
+                            attempts[-1]["text_probe_http"]="connection_error"
                     # Do not retry authentication, permission or quota failures.
                     if r.status_code not in (404,408,500,502,503,504): break
                 else:
