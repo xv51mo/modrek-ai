@@ -13,6 +13,7 @@
 'use strict';
 const $=id=>document.getElementById(id),status=$('status'),progress=$('progress'),generate=$('generate'),resume=$('resume');
 let connected=false,busy=false;
+const csrfToken='__MODREK_CSRF_TOKEN__';
 const staticPage=location.hostname.endsWith('.github.io')||location.protocol==='file:';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function show(t){status.textContent=t}
@@ -20,9 +21,9 @@ function remember(id){try{sessionStorage.setItem('modrekTask',id)}catch(e){}}
 function last(){try{return sessionStorage.getItem('modrekTask')}catch(e){return null}}
 async function request(path,options={}){
  const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),25000);
- try{const res=await fetch(path,{...options,credentials:'same-origin',cache:'no-store',signal:ctl.signal,headers:{'Content-Type':'application/json',...(options.headers||{})}});
- const json=await res.json().catch(()=>null);
- if(!res.ok||!json||json.status>=400)throw Error(json?.message||json?.detail||('HTTP '+res.status));
+ try{const res=await fetch(path,{...options,credentials:'same-origin',cache:'no-store',signal:ctl.signal,headers:{'Content-Type':'application/json',...(options.method==='POST'?{'X-MODREK-CSRF':csrfToken}:{}),...(options.headers||{})}});
+ const raw=await res.text();let json=null;try{json=JSON.parse(raw)}catch(e){}
+ if(!res.ok||!json||json.status>=400)throw Error(json?.message||json?.detail||('HTTP '+res.status+((raw.length<180&&!raw.includes('<'))?': '+raw:'')));
  return json.data;
  }finally{clearTimeout(timer)}
 }
