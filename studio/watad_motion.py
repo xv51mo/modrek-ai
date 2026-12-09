@@ -2,9 +2,8 @@
 import io, json, math, os, random, re, subprocess, threading, uuid
 from functools import lru_cache
 from pathlib import Path
-from urllib.request import Request, urlopen
+import requests
 from urllib.parse import urlencode, urlsplit
-from urllib.error import HTTPError
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageFilter, features
 from starlette.requests import Request as WebRequest
 from starlette.responses import HTMLResponse, JSONResponse, FileResponse
@@ -19,12 +18,18 @@ RESAMPLE = Image.Resampling.BICUBIC
 PALETTES = [("#efe9df","#171b1d","#e86e31"),("#132c39","#ffffff","#27e0c5"),("#e9e8e9","#191a24","#e63652"),("#202035","#f5f1e9","#ffb93e")]
 
 def json_http(url, payload=None, headers=None):
-    req = Request(url, data=json.dumps(payload).encode() if payload is not None else None, headers=headers or {})
+    service = "Groq" if urlsplit(url).hostname == "api.groq.com" else "Pixabay"
     try:
-        with urlopen(req, timeout=60) as r:
-            return json.load(r)
-    except HTTPError as e:
-        raise RuntimeError("External API HTTP " + str(e.code)) from None
+        with requests.request("POST" if payload is not None else "GET", url,
+                              json=payload, headers=headers or {}, timeout=(15,60)) as r:
+            if not r.ok:
+                raise RuntimeError(f"{service} API HTTP {r.status_code}")
+            try:
+                return r.json()
+            except ValueError:
+                raise RuntimeError(f"{service} returned invalid JSON") from None
+    except requests.RequestException:
+        raise RuntimeError(f"{service} connection failed") from None
 
 def plan(topic):
     prompt = ("You are the director of Iraqi Arabic short technology reels. Return JSON object with scenes array of exactly 5 objects. "
@@ -60,12 +65,17 @@ def photo(query, used):
             url = hit.get("largeImageURL","")
             p = urlsplit(url)
             if p.scheme!="https" or not (p.hostname=="pixabay.com" or (p.hostname or "").endswith(".pixabay.com")): continue
-            with urlopen(Request(url,headers={"User-Agent":"WATAD Studio"}),timeout=40) as r:
-                p2=urlsplit(r.geturl())
-                if p2.scheme!="https" or not (p2.hostname=="pixabay.com" or (p2.hostname or "").endswith(".pixabay.com")): continue
-                raw=r.read(12*1024*1024+1)
-            if len(raw)>12*1024*1024: continue
-            im=Image.open(io.BytesIO(raw))
+            try:
+                with requests.get(url,timeout=(15,40),stream=True,allow_redirects=False) as r:
+                    if r.status_code != 200: continue
+                    raw=bytearray()
+                    for chunk in r.iter_content(65536):
+                        raw.extend(chunk)
+                        if len(raw)>12*1024*1024: break
+                if len(raw)>12*1024*1024: continue
+                im=Image.open(io.BytesIO(raw))
+            except (requests.RequestException, OSError, ValueError):
+                continue
             if im.width*im.height>30_000_000: continue
             im=ImageOps.exif_transpose(im).convert("RGB")
             im.thumbnail((1400,1400))
