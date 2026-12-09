@@ -24,6 +24,30 @@ fi
 export PORT=8080
 export RENDER_EXTERNAL_URL="https://${CODESPACE_NAME}-8080.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}"
 export PYTHONPATH="/MoneyPrinterTurbo"
+if [ "${1:-}" = "--restart" ]; then
+  python3 - "$root/studio/render-start.py" <<'PY'
+import os, sys, signal, time
+target = os.fsencode(sys.argv[1])
+pids = []
+for entry in os.listdir("/proc"):
+    if not entry.isdigit():
+        continue
+    try:
+        with open(f"/proc/{entry}/cmdline", "rb") as f:
+            args = f.read().rstrip(b"\0").split(b"\0")
+        if len(args) == 2 and os.path.basename(args[0]) == b"python3" and args[1] == target:
+            os.kill(int(entry), signal.SIGTERM)
+            pids.append(int(entry))
+    except (FileNotFoundError, ProcessLookupError, PermissionError):
+        continue
+for _ in range(30):
+    if not any(os.path.exists(f"/proc/{p}/cmdline") and open(f"/proc/{p}/cmdline", "rb").read() for p in pids):
+        break
+    time.sleep(0.5)
+else:
+    raise SystemExit("Old MODREK process is still running; stop and restart the codespace.")
+PY
+fi
 if python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8080/health", timeout=2).read()' >/dev/null 2>&1; then
   echo "MODREK Studio: $RENDER_EXTERNAL_URL"
   exit 0
