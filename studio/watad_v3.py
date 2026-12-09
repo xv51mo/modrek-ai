@@ -399,6 +399,7 @@ def review(video,topic,scenes):
         instruction=("You are an independent, strict Arabic motion-design reviewer. Inspect the ACTUAL attached rendered video and narration, not just the storyboard. "
            "Use commercial social-media editorial mixed-media standards: strong hook, relevant real photos where appropriate and clearly illustrative original graphics otherwise, Arabic typography, good lighting, layered design, intentional GSAP motion, actual 3D, clear transitions, natural Iraqi narration, audiovisual synchronization. "
            "Do not award 9 unless the actual evidence supports it. For any criterion you cannot assess from sampled video/audio, return null. "
+           "For each score below 9, identify a specific visible or audible defect, its timestamp, and one concrete corrective action in the evidence field; do not merely praise a criterion scored below 9. For motion and transitions, distinguish visible temporal evidence from assumptions about the renderer. Never infer technical resolution or compression quality from the downscaled review copy; the separate technical audit measures the original file. "
            "Return JSON {criteria:{criterion:{score:number_or_null,evidence:string,timestamps:[string]}},verdict:string}. Every criterion must be supplied; scores 0-10. "
            "Use these exact criteria: "+",".join(CRITERIA)+". Topic: "+topic+"; intended narration: "+" ".join(s["narration"] for s in scenes))
         from time import sleep
@@ -502,6 +503,49 @@ def retry_latest_review(topic=None):
     host=os.environ.get("CODESPACE_NAME","")+"-8080."+os.environ.get("GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN","app.github.dev")
     print("REVIEW LINK: https://"+host+"/motion?job="+folder.name,flush=True)
 
+def revise_latest():
+    """Render a new visual revision using the same script, sources and voice.
+    Preserve the rejected original and its review; no score reuse or regrading.
+    """
+    import uuid
+    root=Path("/MoneyPrinterTurbo/storage/watad-v3")
+    candidates=[]
+    visual={"lighting_color","motion","transitions","identity","composition","image_relevance","arabic_typography"}
+    for draft in root.glob("*/draft.mp4"):
+        if not re.fullmatch(r"[a-f0-9]{32}",draft.parent.name): continue
+        try:
+            report=json.loads((draft.parent/"review.json").read_text(encoding="utf-8"))
+            failures=set(report.get("failed",[]))
+            if report.get("pass") is not False or report.get("review_status")!="rejected": continue
+            if not failures or not failures.issubset(visual): continue
+            if report.get("technical",{}).get("errors"): continue
+            if not (draft.parent/"voice.wav").is_file() or not (draft.parent/"plan.json").is_file(): continue
+            candidates.append(draft)
+        except (OSError,ValueError,TypeError): continue
+    if not candidates: raise RuntimeError("No rejected visual-only draft suitable for revision")
+    old=max(candidates,key=lambda p:p.stat().st_mtime).parent
+    data=json.loads((old/"plan.json").read_text(encoding="utf-8"))
+    topic=data.get("topic")
+    if not topic: raise RuntimeError("Original topic not recorded; revision cannot be safely compared")
+    scenes=data["scenes"]
+    duration=float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","default=noprint_wrappers=1:nokey=1",str(old/"voice.wav")]).decode().strip())
+    if not 4<=duration<=90: raise RuntimeError("Unexpected original voice duration")
+    folder=root/uuid.uuid4().hex
+    folder.mkdir(mode=0o700)
+    shutil.copyfile(old/"voice.wav",folder/"voice.wav")
+    data["revision_of"]=old.name
+    (folder/"plan.json").write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
+    print("REVISING SAVED VIDEO:",old.name,"->",folder.name,flush=True)
+    render(scenes,prepare_visuals(scenes,folder),folder/"voice.wav",duration,folder/"draft.mp4",lambda p:print("RENDER:",p,flush=True),0)
+    print("REVIEWING NEW RENDER",flush=True)
+    report=review(folder/"draft.mp4",topic,scenes)
+    report["revision_of"]=old.name
+    (folder/"review.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
+    if report.get("pass") is True: (folder/"draft.mp4").replace(folder/"final.mp4")
+    print(json.dumps({"status":report.get("review_status"),"reason":report.get("reason"),"criteria":report.get("criteria")},ensure_ascii=False,indent=2),flush=True)
+    host=os.environ.get("CODESPACE_NAME","")+"-8080."+os.environ.get("GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN","app.github.dev")
+    print("REVIEW LINK: https://"+host+"/motion?job="+folder.name,flush=True)
+
 def self_test():
     used=set()
     demo_icons=["brain-circuit","file-text","circle","cpu"]
@@ -524,7 +568,8 @@ def self_test():
         if report["errors"]: raise RuntimeError(str(report["errors"]))
         print("WATAD V3 SELF TEST OK: native 1080x1920, 30fps; GSAP + Three.js + Arabic font")
 if __name__=="__main__":
-    p=argparse.ArgumentParser();p.add_argument("--seed",action="store_true");p.add_argument("--self-test",action="store_true");p.add_argument("--retry-review",action="store_true");p.add_argument("--topic");a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("--seed",action="store_true");p.add_argument("--self-test",action="store_true");p.add_argument("--retry-review",action="store_true");p.add_argument("--revise-latest",action="store_true");p.add_argument("--topic");a=p.parse_args()
     if a.seed: seed()
     if a.self_test: self_test()
     if a.retry_review: retry_latest_review(a.topic)
+    if a.revise_latest: revise_latest()
