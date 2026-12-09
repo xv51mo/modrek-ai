@@ -64,7 +64,7 @@ canvas#reelCanvas { width: 100%; height: 100%; display: block; }
           <input id="apiKeyInput" type="password" class="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white" placeholder="Gemini API key" dir="ltr" />
         </section>
 
-        <div class="flex flex-wrap items-center gap-3"><button id="testKey" type="button" class="rounded-xl border border-teal-500 px-3 py-2 text-xs text-teal-300">فحص اتصال Gemini</button><span class="text-xs text-slate-400">الإصدار 4</span></div>
+        <div class="flex flex-wrap items-center gap-3"><button id="testKey" type="button" class="rounded-xl border border-teal-500 px-3 py-2 text-xs text-teal-300">فحص اتصال Gemini</button><span class="text-xs text-slate-400">الإصدار 5</span></div>
         <!-- Prompt & Mode -->
         <section class="panel p-4 space-y-3 border-teal-500/30">
           <label for="topicInput" class="block text-sm font-extrabold text-white">اكتب الموضوع أو الأمر الكامل للفيديو:</label>
@@ -270,29 +270,49 @@ canvas#reelCanvas { width: 100%; height: 100%; display: block; }
     {"narration": "النتيجة النهائية ومبروك عليك", "image_prompt": "9:16 vertical scene 5 for ${topic}, no text"}
   ]
 }`;
-    const body = { contents: [{ role: 'user', parts: [{ text: prompt }] }] };
-    const models = ['gemini-2.5-flash', 'gemini-flash-latest'];
-    let lastError;
-    for (const model of models) {
-      const url = BASE + '/models/' + model + ':generateContent';
-      const headers = { 'Content-Type': 'application/json', 'x-goog-api-key': key };
-      let res = await checkedFetch('كتابة السيناريو Gemini', url, { method: 'POST', headers, body: JSON.stringify({ ...body, generationConfig: { responseMimeType: 'application/json' } }) });
-      if (res.status === 400) {
-        const error = await res.clone().json().catch(() => ({}));
-        const msg = error.error?.message || '';
-        if (error.error?.status === 'INVALID_ARGUMENT' && !/api.key|credential|billing|location|region|country|permission/i.test(msg) && !error.error?.details?.some(d => d.reason === 'API_KEY_INVALID')) {
-          res = await checkedFetch('كتابة السيناريو Gemini', url, { method: 'POST', headers, body: JSON.stringify(body) });
+    const body = { contents: [{ role: 'user', parts: [{ text: prompt + '\nاكتب خمس جمل قصيرة للتعليق الصوتي وخمسة أوصاف بصرية واضحة. لا تضف شرحًا خارج JSON.' }] }] };
+    const models = ['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-flash-latest'];
+    const errors = [];
+    for (let i = 0; i < models.length; i++) {
+      const model = models[i];
+      const controller = new AbortController();
+      let elapsed = 0, timer, ticker;
+      const show = () => setProgress('1/3: كتابة المشاهد — ' + model + ' (' + (i + 1) + '/' + models.length + ') — ' + elapsed + ' ثانية');
+      show();
+      ticker = setInterval(() => { elapsed++; show(); }, 1000);
+      try {
+        const config = { responseMimeType: 'application/json', maxOutputTokens: 2048 };
+        if (model.startsWith('gemini-2.5-')) config.thinkingConfig = { thinkingBudget: 0 };
+        const result = await Promise.race([
+          (async () => {
+            const res = await fetch(BASE + '/models/' + model + ':generateContent', {
+              method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+              signal: controller.signal, cache: 'no-store',
+              body: JSON.stringify({ ...body, generationConfig: config })
+            });
+            const data = await res.json();
+            return { status: res.status, ok: res.ok, data };
+          })(),
+          new Promise((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(new Error('انتهت مهلة استجابة النموذج')); }, 25000); })
+        ]);
+        if (!result.ok) {
+          const msg = result.data.error?.message || 'HTTP ' + result.status;
+          const err = new Error(model + ' / HTTP ' + result.status + ': ' + msg);
+          if ([401,403].includes(result.status) || result.data.error?.details?.some(d => d.reason === 'API_KEY_INVALID') || /api key not valid|api key expired|user location is not supported|billing.*required/i.test(msg)) err.permanent = true;
+          throw err;
         }
-      }
-      if (res.status === 404) { lastError = await apiError(res, model); continue; }
-      if (!res.ok) throw await apiError(res, 'Gemini Script / ' + model);
-      const data = await res.json();
-      const raw = data.candidates?.[0]?.content?.parts?.filter(p => !p.thought).map(p => p.text || '').join('') || '';
-      const start = raw.indexOf('{'), end = raw.lastIndexOf('}');
-      if (start < 0 || end < start) throw new Error('لم يرجع Gemini خطة JSON صالحة: ' + (data.promptFeedback?.blockReason || data.candidates?.[0]?.finishReason || 'استجابة فارغة'));
-      return JSON.parse(raw.slice(start, end + 1));
+        const raw = result.data.candidates?.[0]?.content?.parts?.filter(p => !p.thought).map(p => p.text || '').join('') || '';
+        const start = raw.indexOf('{'), end = raw.lastIndexOf('}');
+        if (start < 0 || end < start) throw new Error('لم يصل JSON كامل: ' + (result.data.promptFeedback?.blockReason || result.data.candidates?.[0]?.finishReason || 'استجابة فارغة'));
+        const plan = JSON.parse(raw.slice(start, end + 1));
+        if (!Array.isArray(plan.scenes) || plan.scenes.length !== 5 || plan.scenes.some(x => typeof x.narration !== 'string' || !x.narration.trim() || typeof x.image_prompt !== 'string' || !x.image_prompt.trim())) throw new Error('خطة المشاهد غير مكتملة');
+        return plan;
+      } catch (err) {
+        if (err.permanent) throw err;
+        errors.push(model + ': ' + err.message);
+      } finally { clearTimeout(timer); clearInterval(ticker); controller.abort(); }
     }
-    throw lastError || new Error('لا يتوفر نموذج كتابة متوافق');
+    throw new Error('لم تنجح كتابة المشاهد بأي نموذج. ' + errors.join(' | '));
   }
 
   async function generateFenrirAudio(key, text) {
