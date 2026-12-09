@@ -61,9 +61,10 @@ canvas#reelCanvas { width: 100%; height: 100%; display: block; }
             <label for="apiKeyInput" class="text-xs font-extrabold text-amber-300">مفتاح Gemini API (يُحفظ في متصفحك فقط على GitHub Pages):</label>
             <span id="keyStatus" class="text-[11px] text-slate-400">غير محفوظ</span>
           </div>
-          <input id="apiKeyInput" type="password" class="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white" placeholder="AIzaSy..." dir="ltr" />
+          <input id="apiKeyInput" type="password" class="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white" placeholder="Gemini API key" dir="ltr" />
         </section>
 
+        <div class="flex flex-wrap items-center gap-3"><button id="testKey" type="button" class="rounded-xl border border-teal-500 px-3 py-2 text-xs text-teal-300">فحص اتصال Gemini</button><span class="text-xs text-slate-400">الإصدار 3</span></div>
         <!-- Prompt & Mode -->
         <section class="panel p-4 space-y-3 border-teal-500/30">
           <label for="topicInput" class="block text-sm font-extrabold text-white">اكتب الموضوع أو الأمر الكامل للفيديو:</label>
@@ -168,6 +169,17 @@ canvas#reelCanvas { width: 100%; height: 100%; display: block; }
     progressMsg.classList.remove('hidden');
   }
 
+  document.getElementById('testKey').addEventListener('click', async () => {
+    const key = apiKeyInput.value.trim();
+    if (!key) { setProgress('أدخل مفتاح Gemini أولاً'); return; }
+    try {
+      setProgress('جاري فحص المفتاح...');
+      const res = await fetch(BASE + '/models?pageSize=100', { headers: { 'x-goog-api-key': key } });
+      if (!res.ok) throw await apiError(res, 'فحص المفتاح');
+      const data = await res.json();
+      setProgress('نجح الاتصال بواجهة Gemini. النماذج الظاهرة: ' + (data.models || []).length + '. قد تتطلب بعض النماذج فوترة أو صلاحيات إضافية.');
+    } catch (err) { setProgress(err.message); }
+  });
   const audioGraphs = new WeakMap();
   let audioContext, exporting = false;
   async function apiError(res, label) {
@@ -234,23 +246,35 @@ canvas#reelCanvas { width: 100%; height: 100%; display: block; }
     {"narration": "النتيجة النهائية ومبروك عليك", "image_prompt": "9:16 vertical scene 5 for ${topic}, no text"}
   ]
 }`;
-    const res = await fetch(`${BASE}/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: 'application/json' }
-      })
-    });
-    if (!res.ok) throw await apiError(res, 'Gemini Script');
-    const data = await res.json();
-    return JSON.parse(data.candidates[0].content.parts[0].text);
+    const body = { contents: [{ role: 'user', parts: [{ text: prompt }] }] };
+    const models = ['gemini-2.5-flash', 'gemini-flash-latest'];
+    let lastError;
+    for (const model of models) {
+      const url = BASE + '/models/' + model + ':generateContent';
+      const headers = { 'Content-Type': 'application/json', 'x-goog-api-key': key };
+      let res = await fetch(url, { method: 'POST', headers, body: JSON.stringify({ ...body, generationConfig: { responseMimeType: 'application/json' } }) });
+      if (res.status === 400) {
+        const error = await res.clone().json().catch(() => ({}));
+        const msg = error.error?.message || '';
+        if (error.error?.status === 'INVALID_ARGUMENT' && !/api.key|credential|billing|location|region|country|permission/i.test(msg) && !error.error?.details?.some(d => d.reason === 'API_KEY_INVALID')) {
+          res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
+        }
+      }
+      if (res.status === 404) { lastError = await apiError(res, model); continue; }
+      if (!res.ok) throw await apiError(res, 'Gemini Script / ' + model);
+      const data = await res.json();
+      const raw = data.candidates?.[0]?.content?.parts?.filter(p => !p.thought).map(p => p.text || '').join('') || '';
+      const start = raw.indexOf('{'), end = raw.lastIndexOf('}');
+      if (start < 0 || end < start) throw new Error('لم يرجع Gemini خطة JSON صالحة: ' + (data.promptFeedback?.blockReason || data.candidates?.[0]?.finishReason || 'استجابة فارغة'));
+      return JSON.parse(raw.slice(start, end + 1));
+    }
+    throw lastError || new Error('لا يتوفر نموذج كتابة متوافق');
   }
 
   async function generateFenrirAudio(key, text) {
-    const res = await fetch(`${BASE}/models/gemini-2.5-flash-preview-tts:generateContent?key=${encodeURIComponent(key)}`, {
+    const res = await fetch(`${BASE}/models/gemini-2.5-flash-preview-tts:generateContent`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
       body: JSON.stringify({
         contents: [{ parts: [{ text: `Read in a natural, energetic Iraqi Arabic reels narrator tone: ${text}` }] }],
         generationConfig: {
@@ -266,9 +290,9 @@ canvas#reelCanvas { width: 100%; height: 100%; display: block; }
   }
 
   async function generateImagen(key, promptText) {
-    const res = await fetch(`${BASE}/models/imagen-3.0-generate-002:predict?key=${encodeURIComponent(key)}`, {
+    const res = await fetch(`${BASE}/models/imagen-3.0-generate-002:predict`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
       body: JSON.stringify({ instances: [{ prompt: promptText }], parameters: { sampleCount: 1, aspectRatio: '9:16' } })
     });
     if (!res.ok) throw await apiError(res, 'Imagen');
