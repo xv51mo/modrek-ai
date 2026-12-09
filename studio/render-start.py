@@ -1,5 +1,5 @@
 """Render hobby deployment, guarded same-origin access."""
-import os, json, base64, hmac
+import os, json, base64, hmac, secrets
 from pathlib import Path
 from starlette.responses import Response, HTMLResponse
 from starlette.datastructures import Headers
@@ -39,8 +39,14 @@ config.write_text("\n".join([
 config.chmod(0o600)
 # Render terminates HTTPS; explicitly allow the expected public origin only.
 origin = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")
-if origin:
-    os.environ["CORS_ALLOWED_ORIGINS"] = origin
+allowed_origins = {origin} if origin else set()
+# Codespaces may rewrite a same-origin browser POST to its loopback origin.
+# Require a secret per-process CSRF token for every mutation as well.
+if os.environ.get("CODESPACE_NAME"):
+    allowed_origins.update({f"http://localhost:{port}", f"http://127.0.0.1:{port}", f"https://localhost:{port}", f"https://127.0.0.1:{port}"})
+if allowed_origins:
+    os.environ["CORS_ALLOWED_ORIGINS"] = ",".join(sorted(allowed_origins))
+csrf_token = secrets.token_urlsafe(32)
 from app.asgi import app as engine
 import uvicorn
 
@@ -57,10 +63,14 @@ async def app(scope, receive, send):
     supplied = headers.get("authorization", "").encode()
     if not hmac.compare_digest(supplied, expected):
         return await Response("Authentication required", status_code=401, headers={"WWW-Authenticate": 'Basic realm="MODREK", charset="UTF-8"', "Cache-Control":"no-store"})(scope, receive, send)
-    if method not in ("GET", "HEAD") and headers.get("origin") not in (None, origin):
-        return await Response("Forbidden origin", status_code=403)(scope, receive, send)
+    if method not in ("GET", "HEAD"):
+        request_origin = headers.get("origin")
+        if request_origin is not None and request_origin not in allowed_origins:
+            return await Response("Forbidden origin", status_code=403)(scope, receive, send)
+        if not hmac.compare_digest(headers.get("x-modrek-csrf", "").encode(), csrf_token.encode()):
+            return await Response("Invalid CSRF token; reload the studio", status_code=403)(scope, receive, send)
     if path == "/" and method in ("GET", "HEAD"):
-        html = Path("/opt/modrek/index.html").read_text(encoding="utf-8")
+        html = Path("/opt/modrek/index.html").read_text(encoding="utf-8").replace("__MODREK_CSRF_TOKEN__", csrf_token)
         html = html.replace("video_source:'pixabay'", "video_source:'" + source + "'").replace("لقطات Pixabay", "لقطات " + ("Pixabay" if source == "pixabay" else "Pexels"))
         return await HTMLResponse(html, headers={"Cache-Control":"no-store"})(scope, receive, send)
     if (path == "/api/v1/videos" and method == "POST") or (method in ("GET","HEAD") and (path == "/api/v1/tasks" or path.startswith("/api/v1/tasks/") or path.startswith("/tasks/"))):
