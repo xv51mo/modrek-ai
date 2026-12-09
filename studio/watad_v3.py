@@ -153,8 +153,22 @@ def request_storyboard(system, topic):
     payload={"model":model,"messages":messages,"max_completion_tokens":8192,"temperature":.35}
     if model in ("openai/gpt-oss-20b","openai/gpt-oss-120b"):
         payload["reasoning_effort"]="low"
-    for structured in (True,False):
-        request={**payload,"response_format":{"type":"json_object"}} if structured else payload
+    string={"type":"string"}
+    scene={"type":"object","additionalProperties":False,
+           "properties":{k:string for k in ("asset_id","icon","layout","headline","caption","narration")},
+           "required":["asset_id","icon","layout","headline","caption","narration"]}
+    schema={"type":"object","additionalProperties":False,
+            "properties":{"needs_verification":{"type":"boolean"},"scenes":{"type":"array","items":scene}},
+            "required":["needs_verification","scenes"]}
+    prompt_contract="\nReturn exactly the keys needs_verification (boolean) and scenes (array). If verification is needed, return true and an empty scenes array; otherwise false and five complete scenes."
+    payload["messages"]=[{"role":"user","content":prompt+prompt_contract}]
+    modes=("schema","json","text") if model in ("openai/gpt-oss-20b","openai/gpt-oss-120b") else ("json","text")
+    for mode in modes:
+        request=dict(payload)
+        if mode=="schema":
+            request["response_format"]={"type":"json_schema","json_schema":{"name":"watad_storyboard","strict":True,"schema":schema}}
+        elif mode=="json":
+            request["response_format"]={"type":"json_object"}
         try:
             r=requests.post(url,headers=headers,json=request,timeout=(15,90))
         except requests.RequestException:
@@ -170,7 +184,7 @@ def request_storyboard(system, topic):
             message=str(error.get("message") or "").casefold()
             json_failure=code in ("json_validate_failed","failed_generation") or (
                 "response_format" in message and ("json" in message or "support" in message))
-            if structured and r.status_code==400 and json_failure:
+            if mode!="text" and r.status_code==400 and (json_failure or "schema" in message or "response_format" in message):
                 continue
             # Return stable categories only, never provider text or the submitted brief.
             safe_labels={"model_not_found":"النموذج غير متاح","model_decommissioned":"النموذج متوقف",
@@ -209,7 +223,7 @@ def plan(topic):
         "Choose images by concrete semantic relevance, not generic technology. Prefer high-resolution photos. No production instructions in narration. "
         "Local catalog: "+json.dumps(asset_list,ensure_ascii=False)+"; icons: "+",".join(icons))
     data=request_storyboard(system,topic)
-    if data.get("needs_verification"): raise RuntimeError("الخبر يحتاج تحقق من مصدر رسمي قبل إنتاجه؛ ما راح ننشر خبر غير متحقق.")
+    if data.get("needs_verification") is not False: raise RuntimeError("الخبر يحتاج تحقق من مصدر رسمي قبل إنتاجه؛ ما راح ننشر خبر غير متحقق.")
     if data.get("unsupported"): raise RuntimeError("المخزون المحلي ما بيه خمس صور مناسبة لهذا الموضوع؛ لم ننتج صورًا غير مرتبطة.")
     scenes=data.get("scenes",[])
     if not isinstance(scenes,list) or len(scenes)!=5: raise RuntimeError("Invalid storyboard")
