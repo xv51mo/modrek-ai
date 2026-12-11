@@ -556,6 +556,10 @@ dialog .primary {
 dialog a {
   color: var(--teal);
 }
+#useFiles {
+  margin-top: 14px;
+  width: 100%;
+}
 #forget {
   margin: 15px auto 0;
 }

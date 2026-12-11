@@ -88,6 +88,12 @@ export function wav(data, rate = 24000) {
   return new Blob([header, data], { type: 'audio/wav' });
 }
 
+export class InvalidKeyError extends Error {
+  constructor() {
+    super('رفضت Google مفتاح Gemini لأنه غير صالح. يمكنك تركيب فيديو من صورك وصوتك دون مفتاح.');
+  }
+}
+
 export function google(key, signal) {
   async function request(path, label, payload, timeout = 90000, download = false) {
     signal.throwIfAborted();
@@ -110,10 +116,20 @@ export function google(key, signal) {
         redirect: download ? 'follow' : 'error',
       });
       if (!res.ok) {
+        if ([400, 401, 403].includes(res.status)) {
+          const body = await res.json().catch(() => null);
+          const error = body?.error;
+          const invalid = Array.isArray(error?.details) &&
+            error.details.some((item) => item?.reason === 'API_KEY_INVALID');
+          // Never reflect provider messages or request values into the page.
+          if (invalid || /api key (?:not valid|expired|is invalid)/i.test(error?.message || '')) {
+            throw new InvalidKeyError();
+          }
+        }
         const reason =
           {
-            400: 'تحقق من المفتاح والوصف والإعدادات',
-            401: 'المفتاح غير صالح',
+            400: 'تعذّر قبول الطلب. راجع الوصف والإعدادات.',
+            401: 'تعذّر التحقق من هوية الطلب.',
             403: 'لا توجد صلاحية لهذا النموذج',
             404: 'النموذج أو الملف غير متاح',
             429: 'تجاوزت حصة الاستخدام. حاول لاحقًا',

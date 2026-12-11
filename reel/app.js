@@ -1,4 +1,4 @@
-import { google } from './google.js';
+import { google, InvalidKeyError } from './google.js';
 import { Player, icon, clock, readVideo } from './player.js';
 import { createSample } from './sample.js';
 
@@ -22,9 +22,6 @@ let key = '',
 let renderedAudio,
   visuals = new Map(),
   veo;
-try {
-  key = localStorage.getItem(legacyKey)?.trim() || '';
-} catch {}
 function message(el, text = '', error = false) {
   el.textContent = text;
   el.classList.toggle('error', error);
@@ -40,7 +37,6 @@ function refreshKey() {
 function invalidate() {
   catalog = renderedAudio = veo = undefined;
   visuals.clear();
-  clearPlan();
 }
 function setKey(value) {
   if (key !== value) invalidate();
@@ -48,17 +44,29 @@ function setKey(value) {
   keyField.value = '';
   refreshKey();
 }
-function openSettings() {
+function openSettings(error) {
   keyField.value = key;
   let old = false;
   try {
     old = !!localStorage.getItem(legacyKey);
   } catch {}
-  message($('keyStatus'), old ? 'يوجد مفتاح محفوظ من إصدار سابق. يمكنك مسحه من هذا المتصفح.' : '');
+  const notice = old ? 'يوجد مفتاح قديم محفوظ في المتصفح. لن يُستخدم تلقائيًا.' : '';
+  message($('keyStatus'), error ? [error.message, notice].join(' ') : notice, !!error);
   keyDialog.showModal();
 }
+function rejectKey(rejected, error) {
+  if (rejected === key) setKey('');
+  keyField.value = '';
+  if (!keyDialog.open) openSettings(error);
+  else message($('keyStatus'), error.message, true);
+}
 refreshKey();
-$('openKey').onclick = openSettings;
+$('openKey').onclick = () => openSettings();
+$('useFiles').onclick = () => {
+  keyDialog.close();
+  switchMode(true);
+  document.querySelector('.drop').focus();
+};
 $('help').onclick = () => $('guide').showModal();
 for (const el of document.querySelectorAll('[data-close]')) el.onclick = () => el.closest('dialog').close();
 $('setKey').onclick = () => {
@@ -89,7 +97,7 @@ $('testKey').onclick = async () => {
   const value = keyField.value.trim();
   if (!value) return message($('keyStatus'), 'أدخل المفتاح أولًا.', true);
   const check = (testController = new AbortController());
-  $('testKey').disabled = keyField.disabled = true;
+  $('setKey').disabled = $('forget').disabled = $('testKey').disabled = keyField.disabled = true;
   message($('keyStatus'), 'جارٍ قراءة النماذج المتاحة...');
   try {
     const found = await google(value, check.signal).discover();
@@ -106,9 +114,11 @@ $('testKey').onclick = async () => {
         '). تبقى الحصص والصلاحيات حسب حسابك.'
     );
   } catch (e) {
-    if (!check.signal.aborted) message($('keyStatus'), e.message, true);
+    if (check.signal.aborted) return;
+    if (e instanceof InvalidKeyError) rejectKey(value, e);
+    else message($('keyStatus'), e.message, true);
   } finally {
-    keyField.disabled = $('testKey').disabled = false;
+    $('setKey').disabled = $('forget').disabled = keyField.disabled = $('testKey').disabled = false;
   }
 };
 
@@ -417,6 +427,7 @@ async function produce(reviewOnly) {
     status('المعاينة جاهزة. شغّل الريل أو صدّره لتنزيله.');
     if (matchMedia('(max-width:900px)').matches) $('player').scrollIntoView({ behavior: 'smooth' });
   } catch (e) {
+    if (!signal.aborted && e instanceof InvalidKeyError) rejectKey(key, e);
     const reason = signal.aborted
       ? 'توقفت المتابعة. قد يكتمل الطلب الذي وصل إلى Google وتُحتسب تكلفته.'
       : e.message;

@@ -106,6 +106,11 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
         req = route.request
         path = req.url.split("/v1beta/")[-1]
         requests.append(path)
+        if req.headers.get("x-goog-api-key") == "rejected-test":
+            return route.fulfill(
+                status=400,
+                json={"error": {"message": "API key not valid. Please pass a valid API key."}},
+            )
 
         def model(name, kind="generateContent"):
             return {"name": "models/" + name, "supportedGenerationMethods": [kind]}
@@ -177,7 +182,23 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
     page.wait_for_timeout(650)
     click("btnPlay")
     assert float(page.locator("#seek").input_value()) > 0.2
-    click("localMode")
+    # Legacy keys are not sent automatically. A rejected key must not be retried.
+    page.evaluate("localStorage.setItem('modrek_gemini_key', 'stale-test')")
+    page.reload(wait_until="networkidle")
+    click("example")
+    click("btnGenerate")
+    assert page.locator("#apiKeyInput").input_value() == ""
+    assert not requests
+    click("forget")
+    page.fill("#apiKeyInput", "rejected-test")
+    click("setKey")
+    click("btnGenerate")
+    page.locator("#keyStatus").filter(has_text="غير صالح").wait_for()
+    assert page.locator("#apiKeyInput").input_value() == ""
+    assert len(requests) == 1
+    click("useFiles")
+    assert page.locator("#localFields").is_visible()
+    requests.clear()
     page.locator("#pictures").set_input_files(photos)
     page.wait_for_selector(".scene textarea")
     page.locator("textarea").nth(1).fill("أهلًا بكم")

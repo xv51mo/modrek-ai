@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePlan, chooseModels, google, wav } from '../reel/google.js';
+import { parsePlan, chooseModels, google, wav, InvalidKeyError } from '../reel/google.js';
 import { clock, timeline } from '../reel/player.js';
 
 const sample = {
@@ -99,4 +99,24 @@ test('Caption cuts use voice pauses and elapsed time works past a minute', () =>
   assert.equal(cuts.at(-1), 6);
   assert.deepEqual(timeline(['', '', ''], null, 12), [0, 4, 8, 12]);
   assert.equal(clock(78.4), '01:18');
+});
+
+test('Explicit invalid-key responses are distinguished from other 400s and never echoed', async (t) => {
+  const cases = [
+    { message: 'API key not valid. Please pass a valid API key. private-test-value' },
+    { details: [{ reason: 'API_KEY_INVALID' }] },
+    { message: 'Invalid image settings' },
+  ];
+  const request = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ error: cases.shift() }, { status: 400 })
+  );
+  const api = google('fake', new AbortController().signal);
+  for (const expected of [true, true, false]) {
+    await assert.rejects(api.discover(), (error) => {
+      assert.equal(error instanceof InvalidKeyError, expected);
+      assert.doesNotMatch(error.message, /private-test-value/);
+      return true;
+    });
+  }
+  assert.equal(request.mock.callCount(), 3);
 });
