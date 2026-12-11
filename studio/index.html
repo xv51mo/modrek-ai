@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>مُدرك | استوديو الإنتاج</title>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>مُدرك | استوديو الإنتاج</title><meta name="source" content="__MODREK_SOURCE__">
 <style>
 *{box-sizing:border-box}body{margin:0;background:#0d141a;color:#eef6f5;font:16px system-ui,sans-serif;line-height:1.6}main{max-width:760px;margin:auto;padding:24px}header{display:flex;gap:14px;align-items:center;margin:16px 0 28px}.logo{display:grid;place-items:center;width:50px;height:50px;background:#2dd4bf;color:#08221f;border-radius:14px;font-weight:900;font-size:24px}h1{font-size:25px;margin:0}small,p.muted{color:#a6b7bc}section{background:#172129;border:1px solid #30434b;border-radius:18px;padding:20px;margin:14px 0}label{display:block;font-weight:700;margin-bottom:8px}textarea,button,a.download{font:inherit;border-radius:12px;padding:13px;width:100%}textarea{background:#0d141a;color:inherit;border:1px solid #4b6369;resize:vertical}button,a.download{background:#2dd4bf;color:#062320;border:0;font-weight:800;display:block;text-align:center;text-decoration:none;cursor:pointer;margin-top:12px}button:disabled{opacity:.45;cursor:not-allowed}progress{width:100%;accent-color:#2dd4bf}video{width:100%;max-height:65vh;background:#000;border-radius:12px}a{color:#79e7d8}#status{white-space:pre-wrap;overflow-wrap:anywhere} [hidden]{display:none!important}.tag{font-size:12px;border:1px solid #50666c;padding:3px 9px;border-radius:99px;color:#b6e0da}input{width:100%;padding:12px;font:inherit;background:#0d141a;color:inherit;border:1px solid #4b6369;border-radius:12px}
 </style></head><body><main><header><div class="logo">M</div><div><h1>مُدرك | MODREK</h1><small>استوديو الإنتاج · MoneyPrinterTurbo</small></div></header>
-<section id="setup" hidden><h2>محرك الإنتاج غير متصل</h2><p>واجهة مُدرك مستضافة على GitHub Pages. هذه الاستضافة لا تشغّل محرك Python؛ الإنتاج المباشر يحتاج خادماً خارجياً متصلاً. GitHub Actions يُستخدم لاختبار المشروع فقط.</p><a class="download" href="https://codespaces.new/xv51mo/modrek-ai/tree/main">تشغيل محرك مُدرك على GitHub Codespaces</a><p class="muted">اختر إعداد MODREK Video Engine (MoneyPrinterTurbo) وجهاز 2-core. أضف مفاتيح Groq وPixabay وكلمة مرور في أسرار Codespaces فقط. أبقِ المنفذ 8080 خاصاً. أوقف البيئة بعد الإنتاج حتى لا تستهلك حصتك المجانية.</p><label for="server">عنوان خادم مُدرك HTTPS</label><input id="server" dir="ltr" type="url" placeholder="https://studio.example.com"><button id="openServer">فتح الاستوديو على الخادم</button><p><a href="https://github.com/xv51mo/modrek-ai/tree/main/studio">ملفات تشغيل المحرك على GitHub</a></p></section>
-<section><span class="tag">عراقي · 9:16 · MP4</span><h2>حوّل فكرتك إلى ريل</h2><label for="topic">شنو تريد نصنع لك؟</label><textarea id="topic" rows="5" maxlength="2000" placeholder="اشرح كيف تتكوّن الغيوم بأسلوب علمي عراقي جذاب"></textarea><button id="generate" disabled>أنتج الفيديو</button><p class="muted">يكتب المحرك السيناريو ويجمع لقطات Pixabay ويضيف تعليقًا عراقيًا ويصدر الفيديو. مصدر اللقطات: <a href="https://pixabay.com/">Pixabay</a> (أو Pexels عند تهيئته). هذه النسخة لا تولّد مشاهد اصطناعية جديدة.</p></section>
+<section id="setup" hidden><a id="backToReels" href="../" hidden>الرجوع إلى استوديو الريلز</a><h2>محرك الإنتاج غير متصل</h2><p>واجهة مُدرك مستضافة على GitHub Pages. هذه الاستضافة لا تشغّل محرك Python؛ الإنتاج المباشر يحتاج خادماً خارجياً متصلاً. GitHub Actions يُستخدم لاختبار المشروع فقط.</p><a class="download" href="https://codespaces.new/xv51mo/modrek-ai/tree/main">تشغيل محرك مُدرك على GitHub Codespaces</a><p class="muted">اختر إعداد MODREK Video Engine (MoneyPrinterTurbo) وجهاز 2-core. أضف مفاتيح Groq وPixabay وكلمة مرور في أسرار Codespaces فقط. أبقِ المنفذ 8080 خاصاً. أوقف البيئة بعد الإنتاج حتى لا تستهلك حصتك المجانية.</p><label for="server">عنوان خادم مُدرك HTTPS</label><input id="server" dir="ltr" type="url" placeholder="https://studio.example.com"><button id="openServer">فتح الاستوديو على الخادم</button><p><a href="https://github.com/xv51mo/modrek-ai/tree/main/studio">ملفات تشغيل المحرك على GitHub</a></p></section>
+<section><span class="tag">عراقي · 9:16 · MP4</span><h2>حوّل فكرتك إلى ريل</h2><label for="topic">شنو تريد نصنع لك؟</label><textarea id="topic" rows="5" maxlength="2000" placeholder="اشرح كيف تتكوّن الغيوم بأسلوب علمي عراقي جذاب"></textarea><button id="generate" disabled>أنتج الفيديو</button><p class="muted">يكتب المحرك السيناريو ويجمع لقطات جاهزة ويضيف تعليقًا عراقيًا ويصدر الفيديو. مصدر اللقطات: <a href="https://pixabay.com/">Pixabay</a> (أو Pexels عند تهيئته). هذه النسخة لا تولّد مشاهد اصطناعية جديدة.</p></section>
 <section><strong>حالة الإنتاج</strong><p id="status" role="status" aria-live="polite">جاري التحقق من المحرك…</p><progress id="progress" max="100" value="0"></progress><button id="resume" hidden>متابعة آخر مهمة</button></section>
 <section id="result" hidden><h2>الفيديو النهائي</h2><video id="video" controls playsinline preload="metadata"></video><a class="download" id="download" download="modrek.mp4">تحميل MP4</a></section>
 <section><h2>اختبار المحرك على GitHub</h2><p>نجح اختبار MoneyPrinterTurbo بتصدير MP4 عمودي 1080×1920 مع صوت عراقي. هذا اختبار تقني، وليس خدمة إنتاج دائمة.</p><a class="download" href="https://github.com/xv51mo/modrek-ai/actions/runs/48220457883">عرض الاختبار الناجح وملف الفيديو</a><small>ملف الاختبار متاح وفق مدة الاحتفاظ في GitHub Actions.</small></section>
@@ -14,6 +14,8 @@
 const $=id=>document.getElementById(id),status=$('status'),progress=$('progress'),generate=$('generate'),resume=$('resume');
 let connected=false,busy=false;
 const csrfToken='__MODREK_CSRF_TOKEN__';
+// Docker Compose serves the original HTML with a Pexels configuration.
+const managed=!csrfToken.startsWith('__MODREK_');
 const staticPage=location.hostname.endsWith('.github.io')||location.protocol==='file:';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function show(t){status.textContent=t}
@@ -21,9 +23,13 @@ function remember(id){try{sessionStorage.setItem('modrekTask',id)}catch(e){}}
 function last(){try{return sessionStorage.getItem('modrekTask')}catch(e){return null}}
 async function request(path,options={}){
  const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),25000);
- try{const res=await fetch(path,{...options,credentials:'same-origin',cache:'no-store',signal:ctl.signal,headers:{'Content-Type':'application/json',...(options.method==='POST'?{'X-MODREK-CSRF':csrfToken}:{}),...(options.headers||{})}});
+ try{const res=await fetch(path,{...options,credentials:'same-origin',cache:'no-store',signal:ctl.signal,headers:{'Content-Type':'application/json',...(managed && options.method==='POST'?{'X-MODREK-CSRF':csrfToken}:{}),...(options.headers||{})}});
  const raw=await res.text();let json=null;try{json=JSON.parse(raw)}catch(e){}
- if(!res.ok||!json||json.status>=400)throw Error(json?.message||json?.detail||('HTTP '+res.status+((raw.length<180&&!raw.includes('<'))?': '+raw:'')));
+ if(!res.ok||!json||json.status>=400){
+   const err=Error(json?.message||json?.detail||('HTTP '+res.status+((raw.length<180&&!raw.includes('<'))?': '+raw:'')));
+   err.status=res.status;
+   throw err;
+ }
  return json.data;
  }finally{clearTimeout(timer)}
 }
@@ -31,9 +37,11 @@ function lock(value){busy=value;generate.disabled=value||!connected;resume.disab
 function mediaPath(value){const u=new URL(value,location.origin);if(!u.pathname.startsWith('/tasks/'))throw Error('مسار فيديو غير صالح');return u.pathname+u.search}
 async function poll(id){
  for(let i=0;i<180;i++){
-  let t;try{t=await request('/api/v1/tasks/'+encodeURIComponent(id))}catch(e){if(i===179)throw e;show('تعذر قراءة الحالة؛ المهمة قد تكون مستمرة. إعادة الاتصال…');await sleep(5000);continue}
+  let t;try{t=await request('/api/v1/tasks/'+encodeURIComponent(id))}catch(e){if(e.status===404){remember('');resume.hidden=true;throw Error('لم تعد المهمة متاحة على هذا الخادم.')}
+  if([401,403].includes(e.status))throw Error('أعد تحميل الصفحة لتجديد تسجيل الدخول ثم تابع المهمة.');
+  if(i===179)throw e;show('تعذر قراءة الحالة؛ المهمة قد تكون مستمرة. إعادة الاتصال…');await sleep(5000);continue}
   progress.value=Math.min(100,Math.max(0,Number(t.progress)||0));
-  if(t.state===-1)throw Error((t.failed_stage||'المحرك')+': '+(t.error||'فشل الإنتاج'));
+  if(t.state===-1){remember('');resume.hidden=true;throw Error((t.failed_stage||'المحرك')+': '+(t.error||'فشل الإنتاج'))}
   if(t.state===1){if(!t.videos?.length)throw Error('انتهت المهمة دون ملف فيديو');const path=mediaPath(t.videos[0]);$('video').src=path;$('download').href=path;$('result').hidden=false;progress.value=100;show('تم إنتاج الفيديو. جاهز للتحميل.');remember('');resume.hidden=true;return}
   show('جاري الإنتاج — '+progress.value+'%');
   await sleep(4000);
@@ -43,11 +51,11 @@ async function poll(id){
 async function run(id){if(busy)return;lock(true);try{await poll(id)}catch(e){show(e.message);resume.hidden=!last()}finally{lock(false)}}
 generate.onclick=async()=>{if(busy||!connected)return;const topic=$('topic').value.trim();if(!topic){show('اكتب فكرة الفيديو أولاً.');return}lock(true);progress.value=0;$('result').hidden=true;try{
  show('إرسال الفكرة إلى محرك الإنتاج…');
- const task=await request('/api/v1/videos',{method:'POST',body:JSON.stringify({video_subject:topic,video_language:'ar',video_script_prompt:'اكتب تعليقاً صوتياً عراقياً طبيعياً من 60 إلى 80 كلمة، دون موسيقى أو تعليمات مسرحية، بدقة ووضوح.',video_aspect:'9:16',video_source:'pixabay',voice_name:'ar-IQ-BasselNeural-Male',voice_rate:1,voice_volume:1,bgm_type:'',bgm_volume:0,subtitle_enabled:false,video_count:1,paragraph_number:1,video_clip_duration:4,match_materials_to_script:true,n_threads:2})});
+ const task=await request('/api/v1/videos',{method:'POST',body:JSON.stringify({video_subject:topic,video_language:'ar',video_script_prompt:'اكتب تعليقاً صوتياً عراقياً طبيعياً من 60 إلى 80 كلمة، دون موسيقى أو تعليمات مسرحية، بدقة ووضوح.',video_aspect:'9:16',video_source:managed?document.querySelector('meta[name=source]').content:'pexels',voice_name:'ar-IQ-BasselNeural-Male',voice_rate:1,voice_volume:1,bgm_type:'',bgm_volume:0,subtitle_enabled:false,video_count:1,paragraph_number:1,video_clip_duration:4,match_materials_to_script:true,n_threads:2})});
  if(!task?.task_id)throw Error('لم يرجع المحرك رقم المهمة');
  remember(task.task_id);await poll(task.task_id);
  }catch(e){show('خطأ: '+e.message);resume.hidden=!last()}finally{lock(false)}};
 resume.onclick=()=>{const id=last();if(id)run(id)};
 $('openServer').onclick=()=>{try{const u=new URL($('server').value);if(u.protocol!=='https:'||u.username||u.password)throw Error();location.assign(u.origin+'/')}catch(e){show('أدخل عنوان HTTPS صالحاً.')}};
-(async()=>{if(staticPage){$('setup').hidden=false;show('بانتظار تشغيل خادم الإنتاج. لم تبدأ أي مهمة.');return}try{await request('/api/v1/tasks?page=1&page_size=1');connected=true;generate.disabled=false;show('محرك الإنتاج متصل.');resume.hidden=!last()}catch(e){show('محرك الإنتاج غير متاح: '+e.message);$('setup').hidden=false}})();
+(async()=>{if(staticPage){$('backToReels').hidden=false;$('setup').hidden=false;show('بانتظار تشغيل خادم الإنتاج. لم تبدأ أي مهمة.');return}try{await request('/api/v1/tasks?page=1&page_size=1');connected=true;generate.disabled=false;show('محرك الإنتاج متصل.');resume.hidden=!last()}catch(e){show('محرك الإنتاج غير متاح: '+e.message);$('setup').hidden=false;$('backToReels').hidden=false}})();
 </script></body></html>

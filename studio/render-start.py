@@ -77,7 +77,7 @@ async def app(scope, receive, send):
         return await route(scope, receive, send, csrf_token)
     if path == "/" and method in ("GET", "HEAD"):
         html = Path("/opt/modrek/index.html").read_text(encoding="utf-8").replace("__MODREK_CSRF_TOKEN__", csrf_token)
-        html = html.replace("video_source:'pixabay'", "video_source:'" + source + "'").replace("لقطات Pixabay", "لقطات " + ("Pixabay" if source == "pixabay" else "Pexels"))
+        html = html.replace("__MODREK_SOURCE__", source)
         return await HTMLResponse(html, headers={"Cache-Control":"no-store"})(scope, receive, send)
     if (path == "/api/v1/videos" and method == "POST") or (method in ("GET","HEAD") and (path == "/api/v1/tasks" or path.startswith("/api/v1/tasks/") or path.startswith("/tasks/"))):
         return await engine(scope, receive, send)
