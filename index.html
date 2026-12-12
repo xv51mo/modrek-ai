@@ -12,11 +12,24 @@
     <title>وَتَد تِك | WATAD TECH</title>
     <link rel="icon" href="./watad/mark.svg" />
     <link rel="preload" href="./watad/fonts/kufi.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="stylesheet" href="./watad/style.css" />
-    <script type="module" src="./watad/app.js?v=2"></script>
+    <link rel="stylesheet" href="./watad/style.css?v=3" />
+    <script type="module" src="./watad/app.js?v=3"></script>
   </head>
   <body>
     <header>
+      <a
+        class="pill private"
+        id="privateLink"
+        target="_blank"
+        rel="noreferrer"
+        href="https://watad-studio-xv51mo.coyjasmine128.chatgpt.site/"
+      >
+        <svg viewBox="0 0 24 24">
+          <rect x="5" y="10" rx="2" width="14" height="11" />
+          <path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" />
+        </svg>
+        Gemini الخاص
+      </a>
       <button class="pill" id="openSettingsBtn" aria-haspopup="dialog">
         <svg viewBox="0 0 24 24">
           <path d="M4 7h7m4 0h5M4 17h4m4 0h8" />
@@ -32,18 +45,65 @@
         <small dir="ltr">WATAD TECH</small>
       </div>
       <h1>شنو نصنع اليوم<span>؟</span></h1>
+      <nav aria-label="وضع الاستوديو">
+        <button data-mode="idea" aria-pressed="true">
+          <svg viewBox="0 0 24 24">
+            <path d="m12 3 2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4ZM20 2v5M17.5 4.5h5" /></svg
+          >فكرة
+        </button>
+        <button data-mode="script" aria-pressed="false">
+          <svg viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M10 19h10" /></svg>سكربت
+        </button>
+        <button data-mode="clip" aria-pressed="false">
+          <svg viewBox="0 0 24 24">
+            <rect x="7" y="7" width="14" height="14" rx="3" />
+            <path d="M3 16V6a3 3 0 0 1 3-3h10M13 11l4 3-4 3Z" /></svg
+          >نسخ فيديو
+        </button>
+        <button data-mode="chat" aria-pressed="false">
+          <svg viewBox="0 0 24 24">
+            <path d="M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-8l-6 3v-4a3 3 0 0 1-1-2V7a3 3 0 0 1 3-3Z" />
+            <path d="M8 11h8" /></svg
+          >محادثة
+        </button>
+      </nav>
+      <section id="discussion" hidden>
+        <div class="bar">
+          <span class="note" id="chatStatus"></span><button class="quiet" id="newChat">محادثة جديدة</button>
+        </div>
+        <div id="messages" role="log" aria-live="polite"></div>
+      </section>
       <form id="composer" class="shell">
+        <div id="clipTools" hidden>
+          <label>فيديو من جهازك<input type="file" id="clipFile" accept="video/*" /></label>
+          <video id="original" preload="metadata" playsinline controls hidden></video>
+          <div class="bar">
+            <p class="note">الفيديو يبقى على جهازك.</p>
+            <a id="duplicate" class="pill" hidden>حفظ نسخة مطابقة</a>
+          </div>
+          <label
+            >طريقة التصميم<select id="clipMode">
+              <option value="overlay">موشن فوق الفيديو الأصلي</option>
+              <option value="style">موشن جديد بألوانه وإيقاعه</option>
+            </select></label
+          >
+          <div class="bar" id="overlayOptions">
+            <label class="check"><input type="checkbox" id="muteClip" />كتم الصوت الأصلي</label>
+            <label class="check"><input type="checkbox" id="clipLogo" checked />إضافة الشعار</label>
+          </div>
+        </div>
         <textarea
           id="promptInput"
           aria-label="فكرة الفيديو"
           rows="3"
-          maxlength="1800"
+          dir="auto"
           placeholder="اكتب أي موضوع أو فكرة (أدوات، أخبار، شروحات، مراجعات)..."
         ></textarea>
         <div class="bar">
           <button type="button" id="extras" aria-expanded="false" aria-controls="ideas">
-            <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>فيديو
+            <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>أمثلة
           </button>
+          <small id="modeNote" class="note" hidden></small>
           <button class="primary" id="generateBtn" aria-label="إنشاء الفيديو" title="إنشاء الفيديو">
             <svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
           </button>
@@ -57,17 +117,8 @@
         </div>
       </form>
       <section id="pipelineWrap" hidden>
-        <div class="bar">
-          <div class="steps">
-            <span>١. البحث</span><i></i><span>٢. السكربت</span><i></i><span>٣. الموشن</span>
-          </div>
-          <b id="pctLabel" dir="ltr"></b>
-        </div>
-        <progress max="100" value="0" id="progressBar"></progress>
-        <div class="bar">
-          <p id="stageDetail" role="status"></p>
-          <button id="cancel" class="quiet">إيقاف</button>
-        </div>
+        <span id="stageDetail" role="status"></span>
+        <button id="cancel" class="quiet">إيقاف</button>
       </section>
       <p id="error" class="warning" role="alert" hidden></p>
       <section id="resultSection" class="shell" hidden aria-label="مسودة الفيديو">
@@ -76,28 +127,22 @@
           <video id="videoPlayer" controls playsinline hidden></video>
         </div>
         <div class="info">
-          <div class="bar"><b class="tag" id="badge"></b><b dir="ltr" id="durationBadge"></b></div>
-          <h2 id="resultTitle"></h2>
-          <p id="voiceScriptPreview"></p>
-          <details id="research">
-            <summary>البحث والمصادر</summary>
-            <div id="sources"></div>
-          </details>
-          <p class="note" id="audioNotice"></p>
+          <p class="warning" id="audioNotice" role="status"></p>
           <div class="actions">
             <a id="downloadVideoBtn" class="primary" hidden>تحميل الفيديو</a>
             <a id="downloadAudioBtn" download="watad-voice.wav" hidden>تحميل الصوت (WAV)</a>
             <button id="retry" class="primary" hidden>إعادة التصدير</button>
             <button id="toggleEditScriptBtn" aria-expanded="false">تعديل السكربت</button>
             <button id="copyCaptionBtn">نسخ السكربت والكابشن</button>
+            <button id="sourceBtn" aria-haspopup="dialog" hidden>المصادر</button>
           </div>
         </div>
         <form id="editScriptPanel" hidden>
-          <label>عنوان البداية<input required id="editHookInput" maxlength="90" /></label>
+          <label>عنوان البداية<input id="editHookInput" maxlength="90" /></label>
           <label
-            >السكربت العراقي، كل سطر مشهد بصوته وحركته<textarea
+            >السكربت كما تريده في الفيديو<textarea
               id="editVoiceInput"
-              maxlength="1800"
+              dir="auto"
               required
               rows="7"
             ></textarea>
@@ -111,17 +156,32 @@
       جميع الحقوق محفوظة © 2026 <strong>وَتَد تِك <span>|</span> <bdi>WATAD TECH</bdi></strong>
       <bdi><span>•</span> @watad.tech</bdi>
     </footer>
+    <dialog id="citations" class="shell" aria-label="مصادر البحث">
+      <form method="dialog">
+        <div class="bar">
+          <h2>مصادر البحث</h2>
+          <button>إغلاق</button>
+        </div>
+        <div id="sources"></div>
+      </form>
+    </dialog>
     <dialog id="settingsModal" class="shell" aria-labelledby="settingsTitle">
       <form method="dialog" id="settings">
         <div class="bar">
           <h2 id="settingsTitle">إعدادات الفيديو والصوت</h2>
           <button type="button" aria-label="إغلاق" id="closeSettingsBtn">×</button>
         </div>
-        <label class="check"><input type="checkbox" id="online" checked />بحث في ويكيبيديا</label>
-        <p class="note">يُرسل موضوع البحث إلى ويكيبيديا. تقدر تطفّي البحث وتستخدم نصّك ومكتبة وتد فقط.</p>
+        <label class="check"><input type="checkbox" id="online" checked />البحث عند كتابة فكرة أو سؤال</label>
+        <p class="note">
+          <span id="privacy"
+            >تُرسل كلمات البحث لويكيبيديا. للبحث عبر Google ومحادثة Gemini افتح «Gemini الخاص» بحساب
+            المالك.</span
+          >
+          السكربت الحرفي والفيديو يبقون على جهازك.
+        </p>
         <label
           >أسلوب الموشن<select id="look">
-            <option value="auto">تلقائي حسب الفكرة</option>
+            <option value="auto">سينمائي · تلقائي</option>
             <option value="night">داكن وفيروزي</option>
             <option value="print">ورقي وفحمي</option>
           </select></label

@@ -1,4 +1,15 @@
 import { globe } from '../reel/sample.js';
+import {
+  gpu,
+  processor,
+  gradient,
+  plate,
+  environment,
+  ribbon,
+  transition,
+  easeOut,
+  smooth,
+} from './cinema.js?v=3';
 const TAU = 2 * Math.PI,
   clamp = (x) => Math.min(1, Math.max(0, x)),
   ease = (x) => 1 - (1 - clamp(x)) ** 3;
@@ -71,21 +82,6 @@ function brand(g, logo, x, y, size) {
   g.drawImage(logo, x - w / 2, y - h / 2, w, h);
   g.restore();
 }
-function terrain(light) {
-  const c = document.createElement('canvas');
-  c.width = 1080;
-  c.height = 1920;
-  const g = c.getContext('2d');
-  const grad = g.createRadialGradient(775, 680, 35, 470, 780, 1190);
-  grad.addColorStop(0, light ? '#fffaf0' : '#143936');
-  grad.addColorStop(1, light ? '#e2e9df' : '#0c1219');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 1080, 1920);
-  const rule = light ? '#23423e0c' : '#b0fff80d';
-  for (let x = 0; x <= 1080; x += 72) line(g, x, 0, x, 1920, rule, 1.3);
-  for (let y = 0; y <= 1920; y += 72) line(g, 0, y, 1080, y, rule, 1.3);
-  return c;
-}
 function card(g, x, y, w, h, color, outline) {
   g.save();
   g.shadowColor = '#00000038';
@@ -96,35 +92,7 @@ function card(g, x, y, w, h, color, outline) {
   if (outline) box(g, x, y, w, h, 32, null, outline);
 }
 function chip(g, t) {
-  g.save();
-  g.rotate(-0.12 + 0.035 * Math.sin(t * 2));
-  g.scale(1, 0.89);
-  for (let j = 0; j < 4; j++) {
-    for (let i = -4; i <= 4; i++) {
-      const x = i * 38,
-        dx = i * 42,
-        y = 260 + (i % 3) * 18;
-      const c = i % 3 === 0 ? orange : teal;
-      line(g, x, 180, x, y, c + '95', 5);
-      line(g, x, y, dx * 1.75, y + 60, c + '95', 5);
-      line(g, dx * 1.75, y + 60, dx * 1.75, y + 110, c + '95', 5);
-      const f = (t * 0.78 + i * 0.16 + j * 0.13 + 3) % 1;
-      circle(g, x, 180 + f * (y - 180), 6, c);
-      box(g, x - 9, 180, 18, 43, 4, '#bfcfbd');
-    }
-    g.rotate(Math.PI / 2);
-  }
-  card(g, -197, -179, 394, 394, '#10242a', '#597777');
-  box(g, -197, -197, 394, 394, 34, '#173937', teal);
-  const grad = g.createLinearGradient(-170, -190, 150, 170);
-  grad.addColorStop(0, '#3fb8a3');
-  grad.addColorStop(0.5, '#175650');
-  grad.addColorStop(1, '#123938');
-  box(g, -155, -155, 310, 310, 20, grad, '#85e2ca');
-  label(g, '01 01', 0, -12, 69, ivory);
-  label(g, '10 11', 0, 72, 69, ivory);
-  circle(g, -171, -168, 7, orange);
-  g.restore();
+  processor(g, t, 0, teal);
 }
 function neurons(g, t, ink) {
   const columns = [3, 5, 4, 2].map((n, i) =>
@@ -437,7 +405,7 @@ function visual(g, scene, t, p, style) {
   const { ink, accent, earth, logo } = style;
   let kind = scene.art;
   g.save();
-  g.translate(540, 927);
+
   const s = 0.89 + 0.11 * ease(t * 2.2) + 0.018 * Math.sin(t * 1.85);
   g.scale(s, s);
   if (scene.image) {
@@ -453,7 +421,8 @@ function visual(g, scene, t, p, style) {
     for (let j = 0; j < 3; j++)
       circle(g, 0, 0, 210 + j * 45 + 14 * Math.sin(t * 2 + j), null, accent + '53', 4);
     brand(g, logo, 0, 0, 385);
-  } else if (kind === 'chip') chip(g, t);
+  } else if (kind === 'gpu') gpu(g, t, accent);
+  else if (kind === 'chip') processor(g, t, p, accent);
   else if (kind === 'network') neurons(g, t, ink);
   else if (kind === 'orbit' || kind === 'turn') orbits(g, t, p, earth, kind === 'turn', ink);
   else if (['hole', 'sun', 'mars', 'earth'].includes(kind)) sky(g, kind, t, earth, accent);
@@ -477,127 +446,280 @@ function visual(g, scene, t, p, style) {
     circle(g, 0, 0, 64, ivory);
     label(g, 'VS', 0, 16, 44, dark);
   } else {
-    let word =
-      kind === 'math'
-        ? '∑'
-        : kind === 'figure'
-          ? scene.line.match(/[٠-٩0-9]+(?:[.,٫][0-9٠-٩]+)?[%٪]?/)?.[0]
-          : null;
-    word = word || scene.title.split(/\s+/).sort((a, b) => b.length - a.length)[0];
-    for (let i = 0; i < 4; i++) {
-      g.beginPath();
-      g.ellipse(0, 0, 312 + i * 25, 200 + i * 18, t * 0.23 + i * 0.37, 0, TAU);
-      g.strokeStyle = ink + '27';
-      g.lineWidth = 3;
-      g.stroke();
-      const a = t * 1.2 + i * 1.8,
-        rot = t * 0.23 + i * 0.37,
-        x = (312 + i * 25) * Math.cos(a),
-        y = (200 + i * 18) * Math.sin(a);
-      circle(
-        g,
-        x * Math.cos(rot) - y * Math.sin(rot),
-        x * Math.sin(rot) + y * Math.cos(rot),
-        11 + i * 2,
-        i % 2 ? teal : orange,
-      );
-    }
-    g.rotate(-0.07 + 0.04 * Math.sin(t * 1.3));
-    box(g, -353, -117, 706, 234, 29, accent);
-    label(g, word, 0, 49, 141, dark, 655);
+    ribbon(g, t, accent, ink);
   }
   g.restore();
 }
-export async function prepare(plan, logo, look) {
+function cueList(g, text, size, max, limit) {
+  font(g, size, 800);
+  const cues = [];
+  const tokens = text.trim().split(/\s+/);
+  let start = 0;
+  for (let i = 1; i <= tokens.length; i++) {
+    const phrase = tokens.slice(start, i).join(' ');
+    if (i > start + 1 && (g.measureText(phrase).width > max || i - start > limit)) {
+      cues.push({ from: start, text: tokens.slice(start, i - 1).join(' ') });
+      start = i - 1;
+    }
+  }
+  if (tokens.length - start === 1 && cues.length) {
+    const prev = cues.at(-1);
+    if (g.measureText(prev.text + ' ' + tokens[start]).width <= max * 1.06) start = cues.pop().from;
+    else if (start - prev.from > 2) {
+      start--;
+      prev.text = tokens.slice(prev.from, start).join(' ');
+    }
+  }
+  cues.push({ from: start, text: tokens.slice(start).join(' ') });
+  return cues.map((q, i) => ({
+    ...q,
+    from: q.from / tokens.length,
+    end: (cues[i + 1]?.from ?? tokens.length) / tokens.length,
+  }));
+}
+const cueAt = (list, p) => list.find((c) => c.end > p) ?? list.at(-1);
+function kinetic(g, q, elapsed, x, y, max, size, color, accent, back) {
+  const open = easeOut(elapsed / 0.28 + 0.16);
+  g.save();
+  g.translate(x, y + 24 * (1 - open));
+  g.scale(0.96 + 0.04 * open, 0.96 + 0.04 * open);
+  font(g, size, 800);
+  const w = Math.min(max, g.measureText(q.text).width);
+  if (back) {
+    box(g, -w / 2 - 35, -size * 0.99, w + 70, size * 1.57, size * 0.28, '#040b12e0');
+    box(g, -w / 2, -size * 0.99, w * Math.max(0.01, open), 4, 2, accent);
+  }
+  g.globalAlpha *= 0.65 + 0.35 * open;
+  label(g, q.text, 0, 0, size, color, max, 'center', 800);
+  g.restore();
+}
+function heading(g, text, t, ink, accent, base, right = false) {
+  let size = 112,
+    rows = [];
+  do {
+    font(g, size, 850);
+    rows = lines(g, text, 848);
+    if (rows.length <= 2 || size <= 47) break;
+    size -= 4;
+  } while (true);
+  const dy = size * 1.42;
+  rows.forEach((str, j) => {
+    const f = easeOut((t + 0.16 - 0.058 * j) / 0.58);
+    const y = base + (j - (rows.length - 1) / 2) * dy;
+    g.save();
+    g.beginPath();
+    g.rect(60, y - size * 1.02, 951, size * 1.49);
+    g.clip();
+    label(
+      g,
+      str,
+      right ? 965 : 540,
+      y + size * (1 - f) * 1.34,
+      size,
+      j % 2 ? accent : ink,
+      850,
+      right ? 'right' : 'center',
+      850,
+    );
+    g.restore();
+  });
+}
+function figure(g, text, style, t, beat) {
+  g.save();
+  const { accent, ink } = style;
+  g.rotate(-0.07 + 0.08 * easeOut(t * 0.9));
+  const size = 311;
+  font(g, size, 880);
+  g.textAlign = 'center';
+  g.direction = 'ltr';
+  g.strokeStyle = ink + '30';
+  g.lineWidth = 2.5;
+  for (let i = -1; i <= 1; i += 2) g.strokeText(text, 0, 108 + i * (232 + beat * 23), 852);
+  g.fillStyle = gradient(g, 0, -163, 50, 140, [ink, ink, style.strong]);
+  g.fillText(text, 0, 108 + 75 * (1 - easeOut(t * 2)), 859);
+  const w = 820 * easeOut(t * 1.65);
+  line(g, 410, 160, 410 - w, 160, accent, 9);
+  circle(g, 410 - w, 160, 12, ink);
+  g.restore();
+}
+function shotFor(scene, index, plan) {
+  const generic = ['type', 'stack', 'search', 'figure', 'math'].includes(scene.art);
+  let art = scene.art;
+  if (/نفيديا|NVIDIA|بطاق[ةه] (?:ال)?رسوم|gpu/i.test(scene.line)) art = index % 2 ? 'chip' : 'gpu';
+  else if (art === 'chip' && index % 2 && plan.scenes[index - 1]?.art === 'chip') art = 'gpu';
+  else if (generic && plan.literal && !/\d|[٠-٩]/.test(scene.line)) art = 'type';
+  if (
+    plan.literal &&
+    index > 0 &&
+    art === 'type' &&
+    plan.scenes[index - 1]?.art === 'chip' &&
+    /بطاق|رسوم|مروح|شريحة/.test(scene.line)
+  )
+    art = 'gpu';
+  const number = scene.line.match(/[٠-٩0-9]+(?:[.,٫][0-9٠-٩]+)?[%٪]?/)?.[0];
+  const bigNumber = number && art === 'figure';
+  return {
+    ...scene,
+    art,
+    bigNumber: bigNumber ? number : '',
+    typography: art === 'type' || (art === 'figure' && !number),
+  };
+}
+function styleFor(plan, i, look, shot, earth, logo, hint) {
+  let light =
+    look === 'print' ||
+    (look === 'auto' &&
+      (hint
+        ? hint.light
+        : i % 4 === 2 && !['orbit', 'hole', 'outro', 'sun', 'earth', 'mars'].includes(shot.art)));
+  const ink = light ? '#10232a' : ivory;
+  const accent = hint?.color || [teal, orange, '#21c9aa', '#8bceff'][i % 4];
+  return { earth, logo, light, ink, accent, strong: light ? '#006b62' : hint ? ivory : accent };
+}
+function at(cuts, time) {
+  let lo = 0,
+    hi = cuts.length - 1;
+  while (lo < hi - 1) {
+    const m = (lo + hi) >> 1;
+    if (time < cuts[m]) hi = m;
+    else lo = m;
+  }
+  return lo;
+}
+async function ready(logo) {
   await Promise.all([
     logo.decode(),
-    document.fonts.load('700 64px Kufi', 'وتد'),
-    document.fonts.load('700 50px Inter', 'W'),
+    document.fonts.load('800 84px Kufi', 'وتد'),
+    document.fonts.load('850 66px Inter', 'W'),
   ]);
-  const earth = plan.scenes.some((s) => s.art === 'orbit' || s.art === 'earth')
-    ? await globe(390).catch(() => null)
-    : null;
-  const bg = [terrain(false), terrain(true)];
+}
+export async function overlay(plan, logo, withLogo) {
+  await ready(logo);
+  const cache = new Map();
   return (g, time, cuts) => {
-    let i = cuts.findIndex((v, i) => i > 0 && v > time) - 1;
-    if (i < 0) i = plan.scenes.length - 1;
-    const scene = plan.scenes[i],
-      t = time - cuts[i],
-      p = clamp(t / (cuts[i + 1] - cuts[i]));
-    const light =
-      look === 'print' ||
-      (look === 'auto' &&
-        i % 2 === 1 &&
-        !['orbit', 'outro', 'hole', 'earth', 'sun', 'mars'].includes(scene.art));
-    const ink = light ? dark : ivory,
-      accent = i % 3 === 2 ? orange : teal,
-      strong = light ? (accent === teal ? '#027665' : '#ad4a13') : accent;
+    const i = at(cuts, time),
+      d = cuts[i + 1] - cuts[i],
+      t = time - cuts[i];
+    const w = g.canvas.width,
+      h = g.canvas.height;
+    const scale = Math.min(w / 1080, h / 890);
+    if (!cache.has(i)) cache.set(i, cueList(g, plan.scenes[i].line, 68, 870, 5));
+    const list = cache.get(i),
+      q = cueAt(list, t / d);
     g.save();
-    g.drawImage(bg[Number(light)], 0, 0);
-    g.lineCap = 'round';
-    const width = 896 / plan.scenes.length;
-    for (let j = 0; j < plan.scenes.length; j++) {
-      const x = 92 + j * width;
-      box(g, x, 101, width - 9, 8, 4, ink + '30');
-      if (i >= j) box(g, x, 101, (width - 9) * (i === j ? p : 1), 8, 4, strong);
-    }
-    brand(g, logo, 937, 208, 95);
-    label(g, 'وَتَد تِك', 863, 207, 36, ink, 320, 'right');
-    label(g, 'WATAD TECH', 863, 242, 20, strong, 320, 'right');
-    label(g, pad(i + 1) + '   /   ' + pad(plan.scenes.length), 92, 219, 28, ink, 300, 'left');
-    const pop = ease(t * 2.6 + 0.36);
-    g.save();
-    g.translate(0, 60 * (1 - pop));
-    let size = 94,
-      titles;
-    do {
-      font(g, size);
-      titles = lines(g, scene.title, 875);
-      size -= 3;
-    } while (titles.length > 2 && size > 46);
-    size += 3;
-    const step = size * 1.55,
-      base = 462 - ((titles.length - 1) * step) / 2;
-    titles.slice(0, 3).forEach((l, j) => label(g, l, 540, base + j * step, size, j ? strong : ink, 885));
+    g.scale(scale, scale);
+    const width = w / scale,
+      height = h / scale;
+    if (withLogo) brand(g, logo, width - 100, 106, 93);
+    kinetic(g, q, t - q.from * d, width / 2, height * 0.8, 874, 68, ivory, teal, true);
     g.restore();
-    visual(g, scene, t, p, { ink, accent, earth, logo });
-    // Keep each phrase joined for RTL shaping, with progress measured inside this scene.
-    const words = scene.line.split(/\s+/);
-    const pieces = [];
-    font(g, 52, 650);
-    let from = 0;
-    for (let k = 1; k <= words.length; k++) {
-      if (k - from > 5 || g.measureText(words.slice(from, k).join(' ')).width > 793) {
-        if (k - 1 > from) pieces.push({ from, text: words.slice(from, k - 1).join(' ') });
-        from = k - 1;
+  };
+}
+export async function prepare(plan, logo, look) {
+  await ready(logo);
+  const earth = plan.scenes.some((s) => s.art === 'orbit' || s.art === 'earth')
+    ? await globe(600).catch(() => null)
+    : null;
+  const backgrounds = [plate(false), plate(true)];
+  const shots = plan.scenes.map((s, i) => shotFor(s, i, plan));
+  const end = shots.length - 1;
+  const byIndex = new Map();
+  return (g, time, cuts) => {
+    const i = at(cuts, time),
+      shot = shots[i];
+    const t = time - cuts[i],
+      d = cuts[i + 1] - cuts[i],
+      p = clamp(t / d);
+    const reference = plan.reference;
+    const sampleT = reference ? (time * reference.duration) / cuts.at(-1) : 0;
+    const sample = reference?.samples[Math.floor((sampleT / reference.duration) * reference.samples.length)];
+    const pulse = sample && sample.change > 0.25 ? sample.change : 0;
+    const style = styleFor(plan, i, look, shot, earth, logo, sample);
+    const { light, ink, accent, strong } = style;
+    const sign = i % 2 ? -1 : 1;
+    const push = 1 - easeOut(t / 0.72 + 0.08);
+    const tail = i !== end ? smooth(1 - (d - t) / 0.44) : 0;
+    if (!byIndex.has(i)) {
+      const loud = plan.literal || shot.typography;
+      byIndex.set(i, cueList(g, shot.line, loud ? 93 : 62, 827, loud ? 4 : 6));
+    }
+    const q = cueAt(byIndex.get(i), p),
+      age = t - d * q.from;
+    const beat = 1 - easeOut(age / 0.35);
+    g.save();
+    g.lineCap = 'round';
+    g.drawImage(backgrounds[Number(light)], 0, 0);
+    environment(g, time, style, i, beat);
+    const abstract = shot.typography && !shot.image;
+    const heroAbove = (plan.literal || i % 3 === 1) && !abstract;
+    const center = abstract ? 925 : heroAbove ? 772 : 965;
+    g.save();
+    const camera = (1.03 + 0.075 * p + 0.14 * tail + 0.105 * pulse + 0.012 * beat) * (1 + 0.27 * push);
+    g.translate(540 + sign * (112 * push - 90 * tail + 24 * (p - 0.5)), center + Math.sin(time * 1.76) * 15);
+    g.rotate(sign * (0.055 * push + 0.024 * (p - 0.5) - 0.08 * tail));
+    g.scale(camera, camera);
+    if (shot.bigNumber) figure(g, shot.bigNumber, style, t, beat);
+    else if (abstract) {
+      g.globalAlpha = 0.52;
+      ribbon(g, t, accent, ink);
+      g.globalAlpha = 1;
+    } else visual(g, shot, t, p, style);
+    g.restore();
+    const wash = g.createLinearGradient(0, 1170, 0, 1750);
+    wash.addColorStop(0, light ? '#e3ede600' : '#040a1200');
+    wash.addColorStop(1, light ? '#edf1e8dc' : '#050a11f3');
+    g.fillStyle = wash;
+    g.fillRect(0, 1170, 1080, 750);
+    if (!plan.literal) {
+      const y = heroAbove ? 1322 : abstract ? 521 : 432;
+      heading(g, shot.title, t, ink, strong, y, i % 3 === 2);
+    }
+    if (abstract || plan.literal) {
+      const y = abstract ? 1006 : 1390;
+      if (abstract) {
+        const backing = g.createRadialGradient(540, y - 30, 0, 540, y - 30, 509);
+        const color = light ? '#f6f6ee' : '#071219';
+        backing.addColorStop(0, color);
+        backing.addColorStop(0.63, color + 'd0');
+        backing.addColorStop(1, color + '00');
+        g.fillStyle = backing;
+        g.fillRect(0, y - 547, 1080, 1080);
+        if (plan.literal) {
+          g.save();
+          const key = q.text.split(/\s+/).sort((a, b) => b.length - a.length)[0];
+          font(g, 186, 850);
+          g.textAlign = 'center';
+          g.direction = 'rtl';
+          g.lineWidth = 2;
+          g.strokeStyle = ink + '29';
+          for (const dir of [-1, 1]) {
+            g.strokeText(key, 540 + dir * 114 * (1 - easeOut(age / 0.56)), y + dir * 323 + 20, 918);
+          }
+          g.restore();
+        }
       }
+      const intro = easeOut(age / 0.42 + 0.15);
+      g.save();
+      g.translate(sign * 90 * (intro - 1), 0);
+      kinetic(g, q, age, 540, y, 855, 93, ink, strong, false);
+      const w = 74 + 308 * intro;
+      line(g, 540 - w / 2, y + 85, 540 + w / 2, y + 85, strong, 9);
+      g.restore();
+    } else {
+      const y = heroAbove ? 1570 : 1482;
+      if (shot.line.trim() !== shot.title.trim()) kinetic(g, q, age, 540, y, 855, 62, ink, strong, !light);
+      if (light) line(g, 462, y + 60, 618, y + 60, strong, 7);
     }
-    pieces.push({ from, text: words.slice(from).join(' ') });
-    const pos = Math.min(words.length - 1, Math.floor(p * words.length));
-    let k = pieces.findLastIndex((x) => pos >= x.from);
-    const first = k - (k % 2);
-    const second = pieces[first + 1];
-    for (let j = 0; j < (second ? 2 : 1); j++) {
-      label(
-        g,
-        pieces[first + j].text,
-        540,
-        (second ? 1435 : 1477) + 93 * j,
-        52,
-        first + j === k ? strong : ink,
-        835,
-        'center',
-        650,
-      );
+    // Small brand lockup kept clear of the narrative area.
+    brand(g, logo, 915, 178, 96);
+    if (!plan.literal) label(g, 'WATAD TECH', 840, 192, 30, ink, 278, 'right', 800);
+    if (i !== end) {
+      const start = Math.min(0.215, d * 0.17, (cuts[i + 2] - cuts[i + 1]) * 0.17);
+      transition(g, (t - d) / start, i + 1, [teal, orange, '#91c5f6'][i % 3]);
     }
-    line(g, 100, 1645, 980, 1645, ink + '30', 2);
-    label(g, '@watad.tech', 100, 1715, 34, strong, 420, 'left');
-    label(g, plan.category, 980, 1715, 32, ink, 380, 'right');
-    if (i && t < 0.26) {
-      const u = ease(t / 0.26);
-      g.fillStyle = accent;
-      if (i % 2) g.fillRect(-180 + 1260 * u, 0, 180, 1920);
-      else g.fillRect(0, 2140 * u - 220, 1080, 220);
+    if (i) {
+      const start = Math.min(0.215, d * 0.17, (cuts[i] - cuts[i - 1]) * 0.17);
+      transition(g, t / start, i, [teal, orange, '#91c5f6'][(i - 1) % 3]);
     }
     g.restore();
   };

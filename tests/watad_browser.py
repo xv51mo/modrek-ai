@@ -88,13 +88,16 @@ with sync_playwright() as driver, tempfile.TemporaryDirectory() as temp:
     page.click("#saveSettingsBtn")
     page.click("#extras")
     page.locator("#ideas button").last.click()
-    page.press("#promptInput", "Enter")
+    page.click("#generateBtn")
     page.click("#cancel")
     page.locator("#pipelineWrap").wait_for(state="hidden")
-    page.fill("#promptInput", "رحلة على نهر دجلة، مدينة بغداد")
+    page.fill("#promptInput", "ليش نشوف وجه واحد للقمر؟")
     page.click("#generateBtn")
     verify(page, Path(temp) / "draft.mp4")
-    assert "دجلة" in page.inner_text("#voiceScriptPreview")
+    assert not page.locator("#voiceScriptPreview, #progressBar, #resultTitle").count()
+    page.click("#toggleEditScriptBtn")
+    assert "القمر" in page.input_value("#editVoiceInput")
+    page.click("#toggleEditScriptBtn")
     tone = Path(temp) / "tone.wav"
     subprocess.run(
         [
@@ -118,8 +121,9 @@ with sync_playwright() as driver, tempfile.TemporaryDirectory() as temp:
     page.fill("#editVoiceInput", "مدينة بغداد\nالشمس عند الغروب")
     page.click("#reproduceBtn")
     verify(page, Path(temp) / "edit.mp4", audio=True)
-    assert "العنوان الجديد" in page.inner_text("#resultTitle")
-    assert "الغروب" in page.inner_text("#voiceScriptPreview")
+    page.click("#toggleEditScriptBtn")
+    assert "العنوان الجديد" in page.input_value("#editHookInput")
+    assert "الغروب" in page.input_value("#editVoiceInput")
     assert not errors, errors
     assert set(requests) <= {None, urlparse(url).hostname}, requests
     page.click("#openSettingsBtn")
@@ -128,8 +132,83 @@ with sync_playwright() as driver, tempfile.TemporaryDirectory() as temp:
     page.route("https://ar.wikipedia.org/**", lambda route: route.abort())
     page.fill("#promptInput", "موضوع لم نبحث عنه")
     page.click("#generateBtn")
-    page.locator("#resultTitle").filter(has_text="لم نبحث عنه").wait_for()
-    assert "تعذّر" in page.text_content("#sources")
-    page.click("#cancel")
+    page.wait_for_selector("#error")
+    assert "مصادر" in page.text_content("#error")
+    page.click("[data-mode=chat]")
+    page.fill("#promptInput", "مرحبا")
+    page.click("#generateBtn")
+    page.wait_for_selector(".assistant button")
+    page.locator(".assistant button").first.click()
+    assert page.input_value("#promptInput").startswith("هلا")
+    page.click("[data-mode=clip]")
+    original = Path(temp) / "clip.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=640x360:d=3:r=30",
+            "-i",
+            str(tone),
+            "-shortest",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            str(original),
+        ],
+        check=True,
+    )
+    page.set_input_files("#clipFile", original)
+    with page.expect_download() as copied:
+        page.click("#duplicate")
+    assert copied.value.path().read_bytes() == original.read_bytes()
+    page.fill("#promptInput", "لقطات سريعة من الفيديو")
+    page.click("#generateBtn")
+    page.wait_for_selector("#downloadVideoBtn:visible, #error:visible", timeout=30000)
+    assert not page.is_visible("#error"), page.inner_text("#error")
+    with page.expect_download() as rendered:
+        page.click("#downloadVideoBtn")
+    edited = rendered.value.path()
+    probe = json.loads(
+        subprocess.check_output(
+            ["ffprobe", "-v", "error", "-show_streams", "-of", "json", edited]
+        )
+    )["streams"]
+    assert any(s.get("width") == 640 and s["height"] == 360 for s in probe)
+    assert any(s["codec_type"] == "audio" for s in probe)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-xerror",
+            "-i",
+            edited,
+            "-fps_mode",
+            "passthrough",
+            "-f",
+            "null",
+            "-",
+        ],
+        check=True,
+    )
+    page.select_option("#clipMode", "style")
+    page.click("#openSettingsBtn")
+    page.select_option("#voice", "silent")
+    page.click("#saveSettingsBtn")
+    page.click("#generateBtn")
+    verify(page, Path(temp) / "inspired.mp4")
+    page.click("[data-mode=script]")
+    script = "تأسست شركة إنفيديا سنة 1993.\nبطاقة الرسوميات تستخدم معالجات كثيرة."
+    page.fill("#promptInput", script)
+    page.click("#generateBtn")
+    verify(page, Path(temp) / "literal.mp4")
+    page.click("#toggleEditScriptBtn")
+    assert page.input_value("#editVoiceInput") == script
+    assert not page.is_visible("#editHookInput")
     assert not errors, errors
     browser.close()

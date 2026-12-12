@@ -51,6 +51,9 @@ export function topic(prompt) {
 export function searchTopic(q) {
   const key = normalize(q);
   const aliases = [
+    [/جي?نسن هوان|جين سون هوانغ|jensen huang|مؤسس (?:شركه )?[اي]نفيديا/, 'جنسن هوانغ'],
+    [/[اي]نفيديا|nvidia/, 'إنفيديا'],
+    [/ستيف جوبز|steve jobs/, 'ستيف جوبز'],
     [/لون السماء|السماء زرقاء|زرقه السماء/, 'تبعثر ريليه'],
     [/الثقوب السوداء|الثقب الاسود/, 'ثقب أسود'],
     [/سرعه الضوء/, 'سرعة الضوء'],
@@ -136,11 +139,23 @@ export function rank(text, query, limit = 3) {
   const focus = terms(query);
   const lines = text
     .replace(/[\u064b-\u065fـ]/g, '')
-    .replace(/\[[\d٠-٩]+\]|\([^()]{0,130}\)/g, ' ')
+    .replace(/\[[\d٠-٩]+\]|\((?:[^()]|\([^()]*\))*\)/g, ' ')
     .replace(/[ \t]+/g, ' ')
     .replace(/\s+([،.])/g, '$1')
     .split(/(?:\.(?=\s|[^0-9٠-٩]|$)|[!؟؛\n]+)/)
-    .flatMap((s) => (s.length > 130 ? s.split(/[،,]\s+/) : [s]))
+    .flatMap((s) => {
+      const parts = [];
+      for (const clause of s.trim().split(/[،,]\s+/)) {
+        // A qualifier ("except", "but"...) changes the meaning of the preceding claim.
+        const related = /^(?:لكن|باستثناء|الا ان|إلا|غير ان|عدا|ما عدا|رغم|بالرغم|مع ان|وهو|مما |حيث )/.test(
+          clause,
+        );
+        if (parts.length && (parts.at(-1).length + clause.length <= 135 || related))
+          parts[parts.length - 1] += '، ' + clause;
+        else parts.push(clause);
+      }
+      return parts;
+    })
     .map((s) =>
       s
         .trim()
@@ -150,7 +165,10 @@ export function rank(text, query, limit = 3) {
     .filter(
       (s) =>
         s.length >= 19 &&
-        s.length <= 185 &&
+        s.length <= 255 &&
+        !/[()]/.test(s) &&
+        !/^(?:ضمن |وضمن |لتصبح |بما في |وجائزة |وعلى |إذ |وفيما |والذي )/.test(s) &&
+        !/^(?:مما |باستثناء |لكن |حيث )/.test(s) &&
         !/[×x]10[0-9]+/.test(s) &&
         s.includes('«') === s.includes('»') &&
         !/قد يشير|قد تشير|صفحة توضيح|توضيح\)|بحاجة لمصدر|^انظر/.test(s),
@@ -187,7 +205,7 @@ export function goodMatch(title, query) {
   if (hits < Math.ceil((ask.length * 2) / 3)) return 0;
   return hits / actual.length + hits / ask.length + (normalize(title) === normalize(query) ? 1 : 0);
 }
-async function lookup(query, signal) {
+async function lookup(query, signal, focus) {
   const common = {
     action: 'query',
     format: 'json',
@@ -221,7 +239,7 @@ async function lookup(query, signal) {
         .filter((p) => p.score > 0)
         .sort((a, b) => b.score - a.score);
   for (const p of candidates) {
-    const facts = rank(p.extract, query);
+    const facts = rank(p.extract, focus || query, 5);
     if (facts.length)
       return {
         title: p.title,
@@ -254,7 +272,7 @@ async function publicPhoto(page, signal) {
   const file = await res.blob();
   if (file.size < 5e6) return await createImageBitmap(file);
 }
-export async function research(request, online, signal) {
+export async function research(request, online, signal, photos = true) {
   const pages = [],
     sources = [];
   const { local, tools } = request;
@@ -267,13 +285,15 @@ export async function research(request, online, signal) {
     const id = setTimeout(abort, 8500);
     signal.addEventListener('abort', abort, { once: true });
     try {
-      const results = await Promise.allSettled(request.queries.map((q) => lookup(q, timer.signal)));
+      const results = await Promise.allSettled(
+        request.queries.map((q) => lookup(q, timer.signal, request.q)),
+      );
       for (const r of results) {
         if (r.status === 'rejected') failed = true;
         pages.push(r.value || null);
         if (r.value) sources.push([r.value.title + ' · ويكيبيديا', r.value.url, r.value.facts[0]]);
       }
-      if (!tools && !local && !request.pair) {
+      if (photos && !tools && !local && !request.pair) {
         const page = pages[0];
         const image = await publicPhoto(page, timer.signal).catch(() => null);
         if (image) {
@@ -304,6 +324,10 @@ export async function research(request, online, signal) {
   return { pages, sources, report, found };
 }
 const tags = [
+  [
+    /إنفيديا|انفيديا|نفيديا|بطاق[ةتها]+ (?:ال)?رسوم|البطاق[ةه].*رسوم|معالج|شريحة|رقاقة|nvidia|gpu|cpu/i,
+    'chip',
+  ],
   [/ثقب أسود|الثقوب السوداء|الثقب الأسود/, 'hole'],
   [/المريخ|مريخ/, 'mars'],
   [/الشمس|شمسية|سماء|الضوء|ضوء/, 'sun'],
@@ -323,7 +347,7 @@ export function direction(text, i) {
   const num = text.match(
     /[0-9٠-٩]+(?:[.,٫][0-9٠-٩]+)?(?:[%٪]|\s*(?:مليون|مليار|كيلومتر|متر|ساعة|دقيقة|ثانية|سنة|عام))?/u,
   );
-  if (num && i !== 0) return 'figure';
+  if (num && i !== 0 && !tags[0][0].test(text)) return 'figure';
   return tags.find(([re]) => re.test(text))?.[1] || ['type', 'search', 'stack', 'type'][i % 4];
 }
 const phrase = (text) =>
@@ -340,6 +364,8 @@ const say = (s) => (/[.؟!]$/.test(s) ? s : s + '.');
 function factLine(s) {
   const sentence = s
     .replace(/^أما /, '')
+    .replace(/^وأحد مؤسسي /, 'واحد من مؤسسي ')
+    .replace(/^كما حصل /, 'وحصل ')
     .replace(/^و(?=يبلغ |تبلغ |يعود |تعود |يتكون |تتكون )/, '')
     .replace(/^في عام /, 'بسنة ')
     .replace(/^في سنة /, 'بسنة ')
@@ -370,6 +396,38 @@ function shortTitle(sentence, title, i) {
   if (/يتكون|تتكون/.test(sentence)) return 'شنو مكوّناته؟';
   return compact(sentence.split(/[،.]/)[0], 46);
 }
+export function selectEvidence(facts, query) {
+  // Keep an introduction, then concentrate on details relevant to the actual question.
+  const focus = terms(query);
+  const angles = [
+    [
+      /تاسيس|تاسست|اسس|انشا|مؤسس|يطرد|اداره|رئيس|استقال/,
+      /تاسيس|تاسست|اسس|انشا|مؤسس|طرد|اداره|رئيس|استقال|قاد /,
+    ],
+    [/كم|متي|تاريخ|سنه|عام /, /[0-9]/],
+    [/كيف|شلون|يشتغل|تعمل|تشتغل/, /يعمل|تعمل|تعتمد|يعتمد|يستخدم|تستخدم|يتكون|مبدا/],
+    [/سبب|ليش|لماذا/, /سبب|نظرا|يرجع|لان|نتيجه|يعود/],
+  ].filter(([pattern]) => pattern.test(normalize(query)));
+  const ranked = facts.map((line, index) => {
+    const relevance = overlap(focus, terms(line));
+    return {
+      line,
+      index,
+      score: relevance + angles.filter(([, cue]) => cue.test(normalize(line))).length * 2,
+    };
+  });
+  const matches = ranked.slice(1).filter((r) => r.score >= 2);
+  if (matches.length && angles.length)
+    return [
+      facts[0],
+      ...matches
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 3)
+        .sort((a, b) => a.index - b.index)
+        .map((r) => r.line),
+    ];
+  return facts.slice(0, 4);
+}
 export function draft(req, info) {
   const { q, tools, local, category, pair } = req;
   const { pages, found } = info;
@@ -395,22 +453,17 @@ export function draft(req, info) {
       direction(x, i + 1),
     ]);
   } else if (found) {
-    const p = pages[0];
+    const p = pages.find(Boolean);
     const question =
       topic(req.original).length < 64 && /^(ليش|كم|شلون|كيف|وين|شنو|هل|لماذا|من هو|ما هي)/.test(req.original);
     headline = question ? req.original.replace(/[؟?]+$/, '') + '؟' : 'شنو تعرف عن ' + p.title + '؟';
-    points = p.facts.map((s, i) => [shortTitle(s, p.title, i), factLine(s), direction(s, i + 1)]);
+    const relevant = selectEvidence(p.facts, req.original);
+    points = relevant.map((s, i) => [shortTitle(s, p.title, i), factLine(s), direction(s, i + 1)]);
     const mainArt = direction(q, 0);
     if (points.length > 1 && mainArt === points[0][2])
       points[0][2] = direction(p.facts[0], 2) === 'figure' ? 'figure' : 'type';
-    if (
-      !question &&
-      (split(q).length > 1 || (q.split(/\s+/).length >= 5 && !/حقائق|معلومات|اخبار|أخبار/.test(q))) &&
-      q.length < 220
-    ) {
-      points.unshift(['المعلومة المطروحة', 'نسمع إنّ ' + q + '، شنو نعرف عن هالموضوع؟', direction(q, 1)]);
-      headline = 'شنو نعرف عن ' + p.title + '؟';
-    }
+    // The user's assertion is a research question, never an extra unverified fact.
+    if (!question && split(q).length > 1) headline = 'شنو نعرف عن ' + p.title + '؟';
   } else {
     const lines = split(q).flatMap((x) => chunk(x));
     if (lines.length > 12) throw Error('اختصر الفكرة إلى ١٢ نقطة أو أقل حتى تظل المشاهد واضحة.');

@@ -70,3 +70,55 @@ test('لا يُحمّل نموذج الجهاز تلقائياً ولا يقبل
     plan,
   );
 });
+
+import { exactScript, fullText, chat, hasSecret, sourcesOnly } from './watad/desk.js';
+import { signature, distance, matchCuts } from './watad/reference.js';
+import { selectEvidence } from './watad/writer.js';
+
+test('السكربت الطويل يرجع حرفياً بلا عنوان أو خاتمة إضافية', () => {
+  const script = '  مرحبا!  بالعربي والإنجليزي ١٤.٥%\nوتد تك Watad\n'.repeat(130);
+  const result = exactScript(script);
+  assert.equal(fullText(result), script);
+  assert.ok(result.scenes.length > 14);
+  assert.equal(result.sources.length, 0);
+  assert.throws(() => exactScript('   '));
+});
+test('تصفية النتائج تحتفظ بالاستثناء وتستبعد التفاصيل الجانبية', () => {
+  const facts = rank(
+    'الشخص ((اسم أجنبي)؛ ولد عام ١٩٩٩) هو مهندس أسس شركة للحاسوب. وتولى رئاسة الشركة منذ تأسيسها، باستثناء فترة قصيرة. وحصل على جائزة في مجال الرياضة.',
+    'مؤسس الشركة',
+    5,
+  );
+  assert.equal(facts.length, 3);
+  const selected = selectEvidence(facts, 'من هو رئيس الشركة ومؤسسها؟');
+  assert.equal(selected.length, 2);
+  assert.match(selected[1], /باستثناء/);
+  assert.ok(!selected.join('').includes('('));
+  assert.equal(intent('جنسن هوانغ مؤسس إنفيديا').queries[0], 'جنسن هوانغ');
+});
+test('خيارات مرجع الفيديو تصف الألوان وتطابق القطع القريب', () => {
+  const sample = signature(new Uint8Array([250, 70, 42, 255]));
+  assert.equal(sample.color, '#fa462a');
+  assert.ok(distance(sample, signature([1, 1, 1, 255])) > 0.9);
+  const cuts = matchCuts([{ line: 'الفكرة' }, { line: 'النتيجة' }], {
+    duration: 10,
+    samples: [{ change: 0.88, time: 4.7 }],
+  });
+  assert.deepEqual(cuts, [0, 4.7, 10]);
+});
+test('المحادثة تقبل سؤالاً وتلخيصاً وتعديل الرد من دون إنتاج فيديو', async () => {
+  const signal = new AbortController().signal;
+  const a = await chat('ليش نشوف وجه واحد للقمر؟', [], false, false, signal);
+  assert.ok(a.answer.includes('القمر') && a.sources.length);
+  const b = await chat(
+    'اختصره',
+    [{ text: a.answer, sources: a.sources, topic: a.topic }],
+    false,
+    false,
+    signal,
+  );
+  assert.ok(b.answer.length < a.answer.length);
+  assert.deepEqual(b.sources, a.sources);
+  assert.equal(sourcesOnly([['link', 'javascript:foo()']]).length, 0);
+  assert.ok(hasSecret('AQ.' + '0'.repeat(30)));
+});
