@@ -1,6 +1,5 @@
 // Orthographic sphere projection. Cache the visible hemisphere, rotate longitudes
 // in texture space, and shade the day/night terminator independently of the spin.
-const size = 900;
 const TAU = 2 * Math.PI;
 const clamp = (x) => Math.max(0, Math.min(1, x));
 async function texture(name) {
@@ -14,7 +13,7 @@ async function texture(name) {
   g.drawImage(img, 0, 0);
   return g.getImageData(0, 0, 2048, 1024).data;
 }
-async function globe() {
+export async function globe(size = 900) {
   const [day, lights] = await Promise.all([texture('atmos_2048.jpg'), texture('lights_2048.png')]);
   const c = document.createElement('canvas');
   c.width = c.height = size;

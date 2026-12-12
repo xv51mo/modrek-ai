@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="960" viewBox="82 0 960 960">
+  <defs>
+    <linearGradient id="a" x2="0.25" y2="1"><stop stop-color="#0c2625"/><stop offset="1" stop-color="#10655c"/></linearGradient>
+    <linearGradient id="b" x2="0.25" y2="1"><stop stop-color="#3d3126"/><stop offset="1" stop-color="#87643e"/></linearGradient>
+    <linearGradient id="c"><stop stop-color="#10635c"/><stop offset=".55" stop-color="#17bdac"/><stop offset="1" stop-color="#18ae9f"/></linearGradient>
+    <linearGradient id="d"><stop stop-color="#524131"/><stop offset=".4" stop-color="#d4965d"/><stop offset="1" stop-color="#ffb474"/></linearGradient>
+    <linearGradient id="e"><stop stop-color="#19b8a6"/><stop offset=".44" stop-color="#10b7a4"/><stop offset=".6" stop-color="#edad69"/><stop offset="1" stop-color="#f7a970"/></linearGradient>
+    <linearGradient id="f"><stop stop-color="#0a746a"/><stop offset=".74" stop-color="#15665d"/><stop offset="1" stop-color="#786044"/></linearGradient>
+  </defs>
+  <rect width="1125" height="960" fill="#101519"/>
+  <path fill="url(#f)" d="M409 402 723 646 703 661 420 442Z"/>
+  <path fill="url(#a)" d="M563 183 443 373 563 485Z"/>
+  <path fill="url(#b)" d="M563 183 683 373 563 485Z"/>
+  <path fill="url(#e)" fill-rule="evenodd" d="M562 159 700 377 670 377 562 507 425 377ZM456 373 545 460 545 230ZM580 230 580 460 669 373Z"/>
+  <path fill="url(#c)" d="M393 644 669 373 700 377 410 659Z"/>
+  <path fill="url(#d)" d="M475 615 710 409 730 424 485 638Z"/>
+  <path fill="#10b8a7" fill-rule="evenodd" d="M248 298 410 405 562 826 392 659ZM300 361 410 648 505 738 391 421Z"/>
+  <path fill="#f6aa6d" fill-rule="evenodd" d="M877 298 712 406 562 826 732 659ZM825 361 712 648 620 738 733 421Z"/>
+</svg>

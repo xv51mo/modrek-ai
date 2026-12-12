@@ -13,7 +13,7 @@ const types = {
 // Keep the chat app's CSP unchanged. The separate editor talks directly to Google.
 export async function serveReelPage(path, res) {
   if (path === '/reels') {
-    const page = await readFile(new URL('./index.html', import.meta.url), 'utf8');
+    const page = await readFile(new URL('./modrek.html', import.meta.url), 'utf8');
     res.setHeader(
       'Content-Security-Policy',
       "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https://generativelanguage.googleapis.com https://*.googleusercontent.com https://*.googleapis.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"

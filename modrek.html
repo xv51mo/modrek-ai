@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#0b1117">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https://generativelanguage.googleapis.com https://*.googleusercontent.com https://*.googleapis.com; base-uri 'none'; form-action 'none'">
+  <title>مُدرك | استوديو الريلز بالذكاء الاصطناعي</title>
+  <link rel="icon" href="./reel/assets/mark.svg">
+  <link rel="stylesheet" href="./reel/style.css">
+  <script type="module" src="./reel/app.js"></script>
+</head>
+<body>
+<header>
+  <div class="bar wrap">
+    <a class="brand" href="./"><img src="./reel/assets/mark.svg" width="40" height="40" alt="">مُدرك</a>
+    <nav>
+      <a href="./" aria-current="page"><i data-icon="clapperboard"></i>استوديو الريلز</a>
+      <a href="./studio/"><i data-icon="film"></i>محرك الإنتاج<i data-icon="arrow-up-left"></i></a>
+    </nav>
+    <div class="end">
+      <button id="openKey" class="outline"><i data-icon="key-round"></i><span>مفتاح Gemini</span><span id="keyDot"></span></button>
+      <button id="help" class="icon" aria-label="دليل الاستخدام"><i data-icon="circle-help"></i></button>
+    </div>
+  </div>
+</header>
+<main class="wrap">
+  <div class="editor">
+    <div class="intro">
+      <h1>أنشئ ريل جديد</h1>
+      <p>حوّل فكرتك إلى فيديو عمودي بمشاهد وتعليق صوتي بالعربية.</p>
+    </div>
+    <section class="panel">
+      <div class="tabs">
+        <button id="aiMode" aria-pressed="true"><i data-icon="sparkles"></i>بالذكاء الاصطناعي</button>
+        <button id="localMode" aria-pressed="false"><i data-icon="folder-open"></i>من ملفاتي</button>
+      </div>
+      <div class="fields">
+        <div id="aiFields">
+          <div class="row">
+            <label for="topicInput">فكرة الفيديو</label>
+            <button id="example" class="text"><i data-icon="dice-5"></i>جرّب مثالًا</button>
+          </div>
+          <div class="topic">
+            <textarea id="topicInput" maxlength="1500" rows="3" placeholder="اكتب موضوع الريل، أو صِف المشهد اللي تتخيّله..."></textarea>
+            <small id="count" dir="ltr">0 / 1500</small>
+          </div>
+          <div class="options">
+            <label>المشاهد
+              <span class="select"><i data-icon="video"></i>
+                <select id="visualEngine">
+                  <option value="veo">فيديو متحرك · Veo</option>
+                  <option value="images">صور متتابعة · 5 مشاهد</option>
+                </select><i data-icon="chevron-down"></i>
+              </span>
+            </label>
+            <label>اللهجة
+              <span class="select"><i data-icon="mic"></i>
+                <select id="dialectSelect">
+                  <option value="iraqi">العراقية</option>
+                  <option value="gulf">الخليجية</option>
+                  <option value="egyptian">المصرية</option>
+                  <option value="msa">العربية الفصحى</option>
+                </select><i data-icon="chevron-down"></i>
+              </span>
+            </label>
+          </div>
+        </div>
+        <div id="localFields" hidden>
+          <label for="pictures" class="drop" tabindex="0"><i data-icon="image-plus"></i><strong>اختر صور المشاهد</strong><small>حتى 6 صور JPG أو PNG أو WebP، بحد 10 ميغابايت للصورة</small></label>
+          <input type="file" id="pictures" hidden multiple accept="image/jpeg,image/png,image/webp">
+          <p>تعالج الصور والصوت داخل المتصفح. بدون ملف صوتي يُعرض كل مشهد لأربع ثوانٍ.</p>
+          <div id="localScenes"></div>
+        </div>
+        <div class="audio-line">
+          <i data-icon="audio-lines"></i>
+          <div><b>التعليق الصوتي</b><small id="audioLabel">صوت Fenrir</small></div>
+          <input type="file" id="audioUpload" accept="audio/*" hidden>
+          <button id="chooseAudio" class="outline"><i data-icon="upload"></i>رفع صوت</button>
+          <button id="clearAudio" class="icon" aria-label="إزالة الصوت" hidden><i data-icon="x"></i></button>
+        </div>
+        <details id="plan" hidden>
+          <summary>نصوص المشاهد والأوصاف</summary>
+          <div class="row"><h2>مراجعة السيناريو</h2><button class="text" id="discardPlan"><i data-icon="rotate-ccw"></i>إعادة الكتابة</button></div>
+          <p id="reasoningBox"></p>
+          <div id="scenesList"></div>
+        </details>
+        <div class="actions">
+          <button id="btnGenerate" class="primary"><i data-icon="sparkles"></i><span>توليد الريل</span></button>
+          <button id="review" class="outline"><i data-icon="file-pen-line"></i>كتابة السيناريو أولًا</button>
+          <button id="cancel" class="outline" hidden>إلغاء</button>
+        </div>
+        <small class="note" id="note">يستخدم التوليد مفتاح Gemini الخاص بك وقد تُحتسب رسوم من Google.</small>
+        <div id="progressMsg" role="status" aria-live="polite" hidden></div>
+      </div>
+    </section>
+  </div>
+  <aside class="panel" id="player">
+    <div class="row">
+      <h2><i data-icon="monitor-play"></i>معاينة الريل</h2>
+      <span id="previewLabel">مثال توضيحي</span>
+    </div>
+    <div class="screen" id="screen">
+      <canvas id="reelCanvas" aria-label="فيديو عمودي بنسبة تسعة إلى ستة عشر" width="1080" height="1920"></canvas>
+    </div>
+    <div class="controls" dir="ltr">
+      <button id="btnPlay" class="icon" aria-label="تشغيل"><i data-icon="play"></i></button>
+      <span id="timeText">00:00 / 00:12</span>
+      <input id="seek" type="range" aria-label="موضع التشغيل" value="0" max="12" step=".01">
+      <button id="mute" class="icon" aria-label="كتم الصوت" hidden><i data-icon="volume-2"></i></button>
+      <button id="full" class="icon" aria-label="تكبير المعاينة"><i data-icon="maximize"></i></button>
+    </div>
+    <div class="export">
+      <button id="btnExport"><i data-icon="download"></i>تصدير الفيديو <bdi>1080p</bdi></button>
+      <a id="downloadLink" download hidden><i data-icon="download"></i><span>تنزيل الفيديو</span></a>
+      <button id="resetExport" class="icon" hidden aria-label="إعادة التصدير"><i data-icon="rotate-ccw"></i></button>
+      <button id="cancelExport" class="outline" hidden>إلغاء التصدير</button>
+    </div>
+    <small id="exportStatus" role="status"></small>
+  </aside>
+</main>
+<dialog id="keyDialog">
+  <div class="row"><h2>الاتصال بـ Gemini</h2><button class="icon" aria-label="إغلاق" data-close><i data-icon="x"></i></button></div>
+  <p>أدخل مفتاحك لتوليد السيناريو والمشاهد والصوت. تتصل الصفحة بخدمة Google مباشرة. لن يُحفظ المفتاح الجديد بعد تحديث الصفحة.</p>
+  <label for="apiKeyInput">مفتاح Gemini API</label>
+  <input type="password" id="apiKeyInput" dir="ltr" autocomplete="off" spellcheck="false" placeholder="Gemini API key">
+  <small id="keyStatus" role="status"></small>
+  <div class="actions"><button id="setKey" class="primary">استخدام المفتاح</button><button id="testKey" class="outline">فحص الاتصال</button></div>
+  <button id="useFiles" class="outline"><i data-icon="folder-open"></i>المتابعة من ملفاتي دون مفتاح</button>
+  <button id="forget" class="text">مسح المفتاح من المتصفح</button>
+</dialog>
+<dialog id="guide">
+  <div class="row"><h2>دليل الاستوديو</h2><button class="icon" data-close aria-label="إغلاق"><i data-icon="x"></i></button></div>
+  <h3>شنو أحتاج حتى أبدأ؟</h3>
+  <p>زر التشغيل يعرض مثالًا بلا صوت. جرّب «من ملفاتي» مع صورك وصوتك دون حساب. لإنشاء مشاهد جديدة، اربط مفتاح Gemini وراجع صلاحياته وتكاليفه. فحص الاتصال يقرأ قائمة النماذج فقط.</p>
+  <h3>كيف أعدّل المشاهد؟</h3>
+  <p>اختر «كتابة السيناريو أولًا»، وعدّل كل جملة ووصف بصري قبل التوليد. يعيد وضع Veo المقطع إذا كان أقصر من الصوت. وضع الصور ينشئ خمس صور ويعرضها بالتتابع. عند رفع صوتك لن يُرسَل الملف إلى Google ولن يُطلب صوت Fenrir. توقيت النصوص مع التسجيل المرفوع تقريبي.</p>
+  <h3>شلون أحفظ الفيديو؟</h3>
+  <p>اضغط «تصدير الفيديو» وانتظر انتهاء التشغيل، ثم نزّل الملف. الصيغة MP4 أو WebM حسب المتصفح. دقة التصدير تخص الإطار، وقد تختلف دقة المشاهد الأصلية. صَدّر العمل قبل إغلاق الصفحة لأن الوسائط مؤقتة.</p>
+  <h3>محرك الإنتاج</h3>
+  <p>يجمع لقطات جاهزة مع تعليق صوتي، ويتطلّب خادمًا منفصلًا. <a href="./studio/">فتح المحرك</a></p>
+</dialog>
+</body>
+</html>
