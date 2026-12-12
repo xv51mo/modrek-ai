@@ -690,3 +690,88 @@ body[data-view='chat'] #promptInput {
     animation: none;
   }
 }
+
+.chatControls {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.chatControls .pill {
+  color: #9af1d7;
+}
+#deviceIntro {
+  display: grid;
+  gap: 12px;
+}
+#deviceIntro .pill {
+  justify-self: start;
+  color: #a9f6de;
+}
+#messages:empty {
+  display: none;
+}
+body[data-view='chat'] .assistant {
+  background: transparent;
+  justify-self: stretch;
+  max-width: 100%;
+  padding-inline: 6px;
+}
+.message.pending {
+  background: transparent;
+  color: #cae9e3;
+}
+.message p {
+  margin: 0;
+}
+#cutPanel {
+  display: grid;
+  grid-column: 1/-1;
+  gap: 12px;
+  min-width: 0;
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+}
+#cutPanel canvas {
+  height: auto;
+  max-height: 50svh;
+  object-fit: contain;
+  background: #0e1014;
+  border-radius: 12px;
+}
+#cutPanel input,
+#cutPanel select,
+#cutPanel label {
+  min-width: 0;
+}
+#cutPanel .primary {
+  border-radius: 14px;
+  padding: 12px;
+}
+#cutCursor {
+  padding: 0;
+  accent-color: var(--green);
+  cursor: pointer;
+}
+#cutTime {
+  color: #9af1d7;
+}
+.cutOptions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  gap: 10px;
+}
+#resultSection.wide {
+  grid-template-columns: 100%;
+  gap: 14px;
+}
+#resultSection.clipResult .view {
+  aspect-ratio: auto;
+  position: relative;
+  top: 0;
+}
+#resultSection.wide .view {
+  width: 100%;
+}
+#resultSection.clipResult .view > * {
+  height: auto;
+  object-fit: contain;
+}

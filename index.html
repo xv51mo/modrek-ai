@@ -7,13 +7,13 @@
     <meta name="referrer" content="no-referrer" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https://ar.wikipedia.org https://en.wikipedia.org https://commons.wikimedia.org https://upload.wikimedia.org blob: https://unpkg.com https://huggingface.co https://*.huggingface.co https://*.hf.co; base-uri 'none'; form-action 'none'"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https://ar.wikipedia.org https://en.wikipedia.org https://commons.wikimedia.org https://upload.wikimedia.org blob: https://unpkg.com https://huggingface.co https://*.huggingface.co https://*.hf.co; base-uri 'none'; form-action 'none'"
     />
     <title>وَتَد تِك | WATAD TECH</title>
     <link rel="icon" href="./watad/mark.svg" />
     <link rel="preload" href="./watad/fonts/kufi.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="stylesheet" href="./watad/style.css?v=3" />
-    <script type="module" src="./watad/app.js?v=3"></script>
+    <link rel="stylesheet" href="./watad/style.css?v=4" />
+    <script type="module" src="./watad/app.js?v=4"></script>
   </head>
   <body>
     <header>
@@ -71,6 +71,26 @@
         <div class="bar">
           <span class="note" id="chatStatus"></span><button class="quiet" id="newChat">محادثة جديدة</button>
         </div>
+        <div class="bar chatControls">
+          <label class="check" id="searchLabel" hidden
+            ><input type="checkbox" id="chatSearch" />بحث بالويب</label
+          >
+          <button class="quiet" type="button" id="switchBrain" hidden>استخدم نموذج الجهاز</button>
+          <a
+            class="pill"
+            id="cloudChat"
+            href="https://watad-studio-xv51mo.coyjasmine128.chatgpt.site/#chat"
+            rel="noreferrer"
+            >افتح محادثة Gemini الخاصة</a
+          >
+        </div>
+        <div id="deviceIntro" class="shell">
+          <strong>محادثة على جهازك</strong>
+          <p class="note">
+            نموذج Qwen3 الصغير يجاوب ويتذكّر سياق الحوار بدون إرسال رسائلك. دقّته محدودة ويحتاج ذاكرة متاحة.
+          </p>
+          <button id="loadBrain" class="pill" type="button">تحميل وتشغيل · ٣٩٧ م.ب أول مرة</button>
+        </div>
         <div id="messages" role="log" aria-live="polite"></div>
       </section>
       <form id="composer" class="shell">
@@ -83,13 +103,16 @@
           </div>
           <label
             >طريقة التصميم<select id="clipMode">
-              <option value="overlay">موشن فوق الفيديو الأصلي</option>
-              <option value="style">موشن جديد بألوانه وإيقاعه</option>
+              <option value="style">مونتاج على نفس اللقطات</option>
+              <option value="overlay">ترجمة متحرّكة أسفل الفيديو</option>
             </select></label
           >
           <div class="bar" id="overlayOptions">
             <label class="check"><input type="checkbox" id="muteClip" />كتم الصوت الأصلي</label>
-            <label class="check"><input type="checkbox" id="clipLogo" checked />إضافة الشعار</label>
+            <label class="check" id="musicLabel"
+              ><input type="checkbox" id="musicClip" />موسيقى ومؤثرات بدل صوت الفيديو</label
+            >
+            <label class="check"><input type="checkbox" id="clipLogo" />إضافة الشعار</label>
           </div>
         </div>
         <textarea
@@ -132,11 +155,51 @@
             <a id="downloadVideoBtn" class="primary" hidden>تحميل الفيديو</a>
             <a id="downloadAudioBtn" download="watad-voice.wav" hidden>تحميل الصوت (WAV)</a>
             <button id="retry" class="primary" hidden>إعادة التصدير</button>
+            <button id="editCuts" hidden aria-controls="cutPanel" aria-expanded="false">تعديل المشاهد</button>
             <button id="toggleEditScriptBtn" aria-expanded="false">تعديل السكربت</button>
             <button id="copyCaptionBtn">نسخ السكربت والكابشن</button>
             <button id="sourceBtn" aria-haspopup="dialog" hidden>المصادر</button>
           </div>
         </div>
+        <form id="cutPanel" hidden>
+          <div class="bar">
+            <h2>مونتاج المشاهد</h2>
+            <output id="cutTime" dir="rtl"></output>
+          </div>
+          <canvas id="cutFrame" aria-label="معاينة المشهد قبل الحفظ"></canvas>
+          <input
+            id="cutCursor"
+            aria-label="موقع المعاينة في الفيديو الأصلي"
+            type="range"
+            dir="ltr"
+            min="0"
+            step="0.001"
+          />
+          <label>المشهد<select id="cutList"></select></label>
+          <label>النص الظاهر<textarea id="cutLine" dir="auto" rows="2"></textarea></label>
+          <div class="cutOptions">
+            <label>البداية بالثواني<input type="number" id="cutStart" dir="ltr" step="any" required /></label>
+            <label
+              >المكان<select id="cutPlace">
+                <option value="auto">تلقائي</option>
+                <option value="top">أعلى</option>
+                <option value="middle">وسط</option>
+                <option value="bottom">أسفل</option>
+              </select></label
+            >
+            <label
+              >الحركة<select id="cutEffect">
+                <option value="auto">حسب اللقطة</option>
+                <option value="push">تقريب</option>
+                <option value="slide">انزلاق</option>
+                <option value="wipe">كشف</option>
+                <option value="type">كلمات</option>
+                <option value="lift">صعود</option>
+              </select></label
+            >
+          </div>
+          <button class="primary" id="cutSave">تصدير التعديلات</button>
+        </form>
         <form id="editScriptPanel" hidden>
           <label>عنوان البداية<input id="editHookInput" maxlength="90" /></label>
           <label
@@ -171,7 +234,7 @@
           <h2 id="settingsTitle">إعدادات الفيديو والصوت</h2>
           <button type="button" aria-label="إغلاق" id="closeSettingsBtn">×</button>
         </div>
-        <label class="check"><input type="checkbox" id="online" checked />البحث عند كتابة فكرة أو سؤال</label>
+        <label class="check"><input type="checkbox" id="online" checked />البحث عند كتابة فكرة</label>
         <p class="note">
           <span id="privacy"
             >تُرسل كلمات البحث لويكيبيديا. للبحث عبر Google ومحادثة Gemini افتح «Gemini الخاص» بحساب

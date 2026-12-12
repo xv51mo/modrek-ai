@@ -106,19 +106,74 @@ test('خيارات مرجع الفيديو تصف الألوان وتطابق ا
   });
   assert.deepEqual(cuts, [0, 4.7, 10]);
 });
-test('المحادثة تقبل سؤالاً وتلخيصاً وتعديل الرد من دون إنتاج فيديو', async () => {
+test('chat sends consecutive turns and never turns a greeting or quota error into a web query', async (t) => {
   const signal = new AbortController().signal;
-  const a = await chat('ليش نشوف وجه واحد للقمر؟', [], false, false, signal);
-  assert.ok(a.answer.includes('القمر') && a.sources.length);
-  const b = await chat(
-    'اختصره',
-    [{ text: a.answer, sources: a.sources, topic: a.topic }],
-    false,
-    false,
-    signal,
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, params) => {
+    calls.push([url, JSON.parse(params.body)]);
+    if (calls.length === 3) return Response.json({ error: 'انتهت الحصّة' }, { status: 429 });
+    return Response.json({ answer: 'رد من الموديل' });
+  });
+  const a = await chat('هلو', [], false, true, signal);
+  const history = [
+    { role: 'user', text: 'هلو' },
+    { role: 'assistant', text: a.answer },
+  ];
+  await chat('تذكر شگلتلك؟', history, false, true, signal);
+  assert.deepEqual(calls[1][1].history, history);
+  assert.equal(calls[0][1].search, false);
+  await assert.rejects(chat('هلو', [], false, true, signal), /الحصّة/);
+  assert.deepEqual(
+    calls.map((c) => c[0]),
+    Array(3).fill('./api/studio'),
   );
-  assert.ok(b.answer.length < a.answer.length);
-  assert.deepEqual(b.sources, a.sources);
+  await assert.rejects(chat('هلو', [], false, false, signal), /نموذج الجهاز/);
+  assert.equal(calls.length, 3);
   assert.equal(sourcesOnly([['link', 'javascript:foo()']]).length, 0);
   assert.ok(hasSecret('AQ.' + '0'.repeat(30)));
+});
+
+import { fitLaunch, matchesLaunch, launchProbes, phrases, sourceTime } from './watad/cut.js';
+import { editTiming } from './watad/editor.js';
+import { videoTrack } from './watad/frames.js';
+test('the launch edit is matched visually and never by duration alone', () => {
+  const clip = { videoWidth: 1276, videoHeight: 718, duration: 44.718 };
+  const means = launchProbes.map((p) => p[1]);
+  assert.ok(matchesLaunch(clip, means));
+  assert.ok(!matchesLaunch({ ...clip, videoHeight: 2000 }, means));
+  assert.ok(
+    !matchesLaunch(
+      clip,
+      means.map(() => 240),
+    ),
+  );
+  assert.ok(!matchesLaunch(clip, []));
+});
+test('blank shots, unusual punctuation and long scripts keep every word', () => {
+  for (const t of [
+    ' مرحبا.   اليوم،\n  بغداد',
+    'كلمة',
+    'اكتبلي نص عن الموضوع   '.repeat(110),
+    'فكرة جديدة.\n'.repeat(28),
+  ]) {
+    const scenes = fitLaunch(t);
+    assert.equal(scenes.map((s) => s.line).join(''), t);
+    assert.equal(
+      phrases(t, 15)
+        .map((s) => s.line)
+        .join(''),
+      t,
+    );
+    const anchors = [...scenes.map((s) => s.time), 44.72];
+    const narration = scenes.filter((s) => s.line.trim()).length;
+    const voiceCuts = Array.from({ length: narration + 1 }, (_, i) => i * 1.2);
+    const cuts = editTiming({ scenes, anchors }, { cuts: voiceCuts });
+    assert.equal(cuts.at(-1), voiceCuts.at(-1));
+    assert.ok(cuts.every((n, i) => !i || n > cuts[i - 1]));
+    for (const [i, a] of anchors.entries())
+      assert.ok(Math.abs(sourceTime(cuts, anchors, cuts[i]) - a) < 1e-5);
+  }
+});
+test('invalid media does not reach the decoder', () => {
+  assert.throws(() => videoTrack(new Uint8Array(128)));
 });

@@ -13,7 +13,7 @@ from playwright.sync_api import sync_playwright
 url = os.getenv("WATAD_URL", "http://127.0.0.1:3153/")
 
 
-def verify(page, file, audio=False):
+def verify(page, file, audio=False, dimensions=(1080, 1920)):
     page.locator("#pipelineWrap").wait_for(state="hidden", timeout=120000)
     assert not page.is_visible("#error"), page.inner_text("#error")
     player = page.locator("#videoPlayer")
@@ -30,7 +30,7 @@ def verify(page, file, audio=False):
         )
     )["streams"]
     video = next(s for s in streams if s["codec_type"] == "video")
-    assert (video["width"], video["height"]) == (1080, 1920)
+    assert (video["width"], video["height"]) == dimensions
     assert any(s["codec_type"] == "audio" for s in streams) == audio
     if audio:
         raw = subprocess.check_output(
@@ -135,11 +135,13 @@ with sync_playwright() as driver, tempfile.TemporaryDirectory() as temp:
     page.wait_for_selector("#error")
     assert "مصادر" in page.text_content("#error")
     page.click("[data-mode=chat]")
-    page.fill("#promptInput", "مرحبا")
+    page.fill("#promptInput", "هلو")
     page.click("#generateBtn")
-    page.wait_for_selector(".assistant button")
-    page.locator(".assistant button").first.click()
-    assert page.input_value("#promptInput").startswith("هلا")
+    assert page.is_visible("#deviceIntro")
+    assert page.input_value("#promptInput") == "هلو"
+    assert not page.locator(".assistant").count()
+    assert "نموذج الجهاز" in page.inner_text("#error")
+    assert not any("huggingface" in (r or "") for r in requests)
     page.click("[data-mode=clip]")
     original = Path(temp) / "clip.mp4"
     subprocess.run(
@@ -166,6 +168,8 @@ with sync_playwright() as driver, tempfile.TemporaryDirectory() as temp:
     with page.expect_download() as copied:
         page.click("#duplicate")
     assert copied.value.path().read_bytes() == original.read_bytes()
+    assert page.input_value("#clipMode") == "style"
+    page.select_option("#clipMode", "overlay")
     page.fill("#promptInput", "لقطات سريعة من الفيديو")
     page.click("#generateBtn")
     page.wait_for_selector("#downloadVideoBtn:visible, #error:visible", timeout=30000)
@@ -201,7 +205,17 @@ with sync_playwright() as driver, tempfile.TemporaryDirectory() as temp:
     page.select_option("#voice", "silent")
     page.click("#saveSettingsBtn")
     page.click("#generateBtn")
-    verify(page, Path(temp) / "inspired.mp4")
+    verify(page, Path(temp) / "inspired.mp4", audio=True, dimensions=(640,360))
+    page.click("#editCuts")
+    assert page.input_value("#cutLine").strip()=="لقطات سريعة من الفيديو"
+    page.select_option("#cutPlace","top")
+    page.select_option("#cutEffect","slide")
+    page.fill("#cutLine", "تحرير اللقطة الأولى")
+    page.check("#muteClip")
+    page.click("#cutSave")
+    verify(page, Path(temp)/"silent.mp4", dimensions=(640,360))
+    page.click("#toggleEditScriptBtn")
+    assert page.input_value("#editVoiceInput") == "تحرير اللقطة الأولى"
     page.click("[data-mode=script]")
     script = "تأسست شركة إنفيديا سنة 1993.\nبطاقة الرسوميات تستخدم معالجات كثيرة."
     page.fill("#promptInput", script)

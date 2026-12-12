@@ -89,14 +89,14 @@ export function wave(buffer) {
   }
   return new Blob([data], { type: 'audio/wav' });
 }
-const config = {
+const config = ({ width, height }) => ({
   codec: 'avc1.420033',
-  width: 1080,
-  height: 1920,
+  width,
+  height,
   bitrate: 5400000,
   framerate: FPS,
   avc: { format: 'avc' },
-};
+});
 async function encodeAudio(buffer, settings, muxer, signal) {
   const offline = new OfflineAudioContext(
     1,
@@ -156,7 +156,10 @@ async function encodeMP4(canvas, duration, draw, progress, signal, sound) {
   const { Muxer, ArrayBufferTarget } = await import('./vendor/mp4-muxer.js');
   const target = new ArrayBufferTarget();
   let audio, settings;
-  if (sound) {
+  if (sound?.aac) {
+    const { sampleRate, numberOfChannels } = sound.aac.config;
+    audio = { codec: 'aac', sampleRate, numberOfChannels };
+  } else if (sound) {
     settings = { sampleRate: 48000, numberOfChannels: 1, bitrate: 128000, codec: 'mp4a.40.2' };
     if (!(await AudioEncoder.isConfigSupported(settings)).supported) settings.codec = 'opus';
     audio = { sampleRate: 48000, numberOfChannels: 1, codec: settings.codec === 'opus' ? 'opus' : 'aac' };
@@ -165,11 +168,25 @@ async function encodeMP4(canvas, duration, draw, progress, signal, sound) {
     target,
     audio,
     firstTimestampBehavior: 'offset',
-    video: { codec: 'avc', width: 1080, height: 1920 },
+    video: { codec: 'avc', width: canvas.width, height: canvas.height },
     fastStart: 'in-memory',
   });
   let fault;
-  if (sound) await encodeAudio(sound.buffer, settings, muxer, signal);
+  if (sound?.aac) {
+    const { arr, config, data } = sound.aac;
+    for (const [i, s] of arr.entries()) {
+      if (s.time >= duration * 1e6) break;
+      muxer.addAudioChunkRaw(
+        data.subarray(s.offset, s.offset + s.size),
+        'key',
+        s.time,
+        s.duration,
+        i === 0
+          ? { decoderConfig: { ...config, codec: 'mp4a.40.' + (config.description[0] >> 3) } }
+          : undefined,
+      );
+    }
+  } else if (sound) await encodeAudio(sound.buffer, settings, muxer, signal);
   const encoder = new VideoEncoder({
     output: (chunk, meta) => {
       try {
@@ -181,12 +198,12 @@ async function encodeMP4(canvas, duration, draw, progress, signal, sound) {
     error: (err) => (fault = err),
   });
   try {
-    encoder.configure(config);
+    encoder.configure(config(canvas));
     const total = Math.ceil(duration * FPS);
     for (let i = 0; i < total; i++) {
       signal.throwIfAborted();
       if (fault) throw fault;
-      draw(i / FPS);
+      await draw(i / FPS);
       const frame = new VideoFrame(canvas, {
         timestamp: Math.round((i * 1000000) / FPS),
         duration: Math.round(1000000 / FPS),
@@ -213,15 +230,16 @@ async function encodeMP4(canvas, duration, draw, progress, signal, sound) {
     if (encoder.state !== 'closed') encoder.close();
   }
 }
-export async function produce(canvas, duration, draw, ctx, sound, signal, progress) {
-  if ((!sound || window.AudioEncoder) && window.VideoEncoder && window.VideoFrame) {
+export async function produce(canvas, duration, draw, ctx, sound, signal, progress, fallback) {
+  if ((!sound || sound.aac || window.AudioEncoder) && window.VideoEncoder && window.VideoFrame) {
     try {
-      if ((await VideoEncoder.isConfigSupported(config)).supported)
+      if ((await VideoEncoder.isConfigSupported(config(canvas))).supported)
         return await encodeMP4(canvas, duration, draw, progress, signal, sound);
     } catch {
       signal.throwIfAborted();
     }
   }
+  if (fallback) return fallback();
   if (!canvas.captureStream || !window.MediaRecorder)
     throw Error('التصدير يتطلّب إصدار حديث من Safari أو Chrome.');
   if (sound && ctx.state !== 'running') throw Error('اضغط إعادة التصدير للسماح بتشغيل الصوت.');

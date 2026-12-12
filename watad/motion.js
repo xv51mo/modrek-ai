@@ -9,7 +9,7 @@ import {
   transition,
   easeOut,
   smooth,
-} from './cinema.js?v=3';
+} from './cinema.js?v=4';
 const TAU = 2 * Math.PI,
   clamp = (x) => Math.min(1, Math.max(0, x)),
   ease = (x) => 1 - (1 - clamp(x)) ** 3;
@@ -615,6 +615,102 @@ export async function overlay(plan, logo, withLogo) {
     g.restore();
   };
 }
+// Layout changes follow the phrase rather than running a single backdrop on repeat.
+function editorial(g, cues, q, t, p, age, shot, style, variant) {
+  const { ink, strong, light, accent } = style;
+  const enter = easeOut(age / 0.35 + 0.08),
+    idx = cues.indexOf(q);
+  if (variant === 0) {
+    // Tight tracking-like growth without separating joined Arabic glyphs.
+    const words = q.text.split(/\s+/);
+    const mid = Math.ceil(words.length / 2);
+    const top = words.slice(0, mid).join(' '),
+      bottom = words.slice(mid).join(' ');
+    const size = bottom ? 163 : 191;
+    g.save();
+    g.translate(540, 990);
+    const zoom = 1.19 - 0.21 * enter + 0.045 * p;
+    g.scale(zoom, zoom);
+    label(g, top, 0, (bottom ? -75 : 34) + 50 * (1 - enter), size, ink, 860, 'center', 900);
+    if (bottom) {
+      g.save();
+      g.globalAlpha = easeOut(age / 0.28);
+      label(
+        g,
+        bottom,
+        0,
+        151 + 110 * (1 - enter),
+        size,
+        gradient(g, -398, 43, 409, 184, [strong, light ? '#7144be' : '#b5a3ff', strong]),
+        860,
+        'center',
+        900,
+      );
+      g.restore();
+    }
+    g.restore();
+  } else if (variant === 1) {
+    // Camera follows a compositor's list of the actual phrases.
+    const pos = idx - (idx ? 1 - enter : 0);
+    g.save();
+    g.beginPath();
+    g.rect(0, 570, 1080, 799);
+    g.clip();
+    for (let j = Math.max(0, idx - 3); j <= Math.min(cues.length - 1, idx + 2); j++) {
+      const d = j - pos;
+      const intensity = Math.max(0, 1 - Math.abs(d));
+      g.globalAlpha = 0.14 + 0.86 * intensity;
+      label(g, cues[j].text, 947, 991 + 188 * d, 72 + 21 * intensity, ink, 825, 'right', 720);
+    }
+    g.restore();
+    circle(g, 82, 959, 14 + 7 * enter, strong);
+    line(g, 950, 1068, 950 - 830 * enter, 1068, strong, 4);
+  } else if (variant === 2) {
+    // A mobile composing screen in perspective, with a masked RTL reveal.
+    g.save();
+    g.translate(540, 972);
+    g.rotate(-0.08 + 0.095 * p);
+    const z = 0.93 + 0.09 * p;
+    g.scale(z, z);
+    g.shadowColor = '#05122245';
+    g.shadowBlur = 70;
+    g.shadowOffsetY = 32;
+    box(g, -416, -414, 832, 824, 76, '#12161e', '#89919a');
+    g.shadowColor = 'transparent';
+    box(g, -401, -396, 802, 789, 64, '#f7f8fa');
+    box(g, -94, -373, 188, 46, 24, '#13151a');
+    label(g, 'WATAD TECH', 0, -218, 32, '#0e2622', 360, 'center', 750);
+    const width = 680 * enter;
+    g.save();
+    g.beginPath();
+    g.rect(342 - width, -171, width, 192);
+    g.clip();
+    label(g, q.text, 321, -48, 76, '#101519', 645, 'right');
+    g.restore();
+    line(g, 344 - width, -121, 344 - width, -25, '#008778', 5);
+    for (let j = 0; j < 3; j++) {
+      const count = 10 - j;
+      for (let k = 0; k < count; k++) box(g, (k - count / 2) * 71, 72 + 81 * j, 61, 67, 13, '#e1e6eb');
+    }
+    box(g, -206, 319, 412, 46, 14, '#c6d0d8');
+    circle(g, 305, 340, 27, accent);
+    g.restore();
+  } else {
+    const paper = light ? '#101922' : '#fcf5e4';
+    const list = q.text.split(/\s+/);
+    const first = list.shift(),
+      rest = list.join(' ');
+    g.save();
+    g.translate(540, 947);
+    g.rotate(-0.044 + 0.034 * p);
+    g.fillStyle = paper;
+    g.fillRect(-635, -147, 1270 * easeOut(t * 2 + 0.2), 289);
+    label(g, first, (1 - enter) * 68, 56, 175, light ? '#fff' : '#0e171c', 871, 'center', 900);
+    label(g, rest, 0, 312 + 48 * (1 - enter), 101, ink, 797);
+    g.restore();
+  }
+}
+
 export async function prepare(plan, logo, look) {
   await ready(logo);
   const earth = plan.scenes.some((s) => s.art === 'orbit' || s.art === 'earth')
@@ -622,6 +718,15 @@ export async function prepare(plan, logo, look) {
     : null;
   const backgrounds = [plate(false), plate(true)];
   const shots = plan.scenes.map((s, i) => shotFor(s, i, plan));
+  let order = 0,
+    previousLayout = -1;
+  for (const shot of shots) {
+    if (!shot.typography || shot.image) continue;
+    shot.layout = /موقع|مساعد|منص[ةه]|شاش[ةه]|رسالة|جوال|الهاتف/.test(shot.line) ? 2 : order % 4;
+    if (shot.layout === previousLayout) shot.layout = (previousLayout + 1) % 4;
+    previousLayout = shot.layout;
+    order = shot.layout + 1;
+  }
   const end = shots.length - 1;
   const byIndex = new Map();
   return (g, time, cuts) => {
@@ -659,11 +764,7 @@ export async function prepare(plan, logo, look) {
     g.rotate(sign * (0.055 * push + 0.024 * (p - 0.5) - 0.08 * tail));
     g.scale(camera, camera);
     if (shot.bigNumber) figure(g, shot.bigNumber, style, t, beat);
-    else if (abstract) {
-      g.globalAlpha = 0.52;
-      ribbon(g, t, accent, ink);
-      g.globalAlpha = 1;
-    } else visual(g, shot, t, p, style);
+    else if (!abstract) visual(g, shot, t, p, style);
     g.restore();
     const wash = g.createLinearGradient(0, 1170, 0, 1750);
     wash.addColorStop(0, light ? '#e3ede600' : '#040a1200');
@@ -674,30 +775,10 @@ export async function prepare(plan, logo, look) {
       const y = heroAbove ? 1322 : abstract ? 521 : 432;
       heading(g, shot.title, t, ink, strong, y, i % 3 === 2);
     }
-    if (abstract || plan.literal) {
-      const y = abstract ? 1006 : 1390;
-      if (abstract) {
-        const backing = g.createRadialGradient(540, y - 30, 0, 540, y - 30, 509);
-        const color = light ? '#f6f6ee' : '#071219';
-        backing.addColorStop(0, color);
-        backing.addColorStop(0.63, color + 'd0');
-        backing.addColorStop(1, color + '00');
-        g.fillStyle = backing;
-        g.fillRect(0, y - 547, 1080, 1080);
-        if (plan.literal) {
-          g.save();
-          const key = q.text.split(/\s+/).sort((a, b) => b.length - a.length)[0];
-          font(g, 186, 850);
-          g.textAlign = 'center';
-          g.direction = 'rtl';
-          g.lineWidth = 2;
-          g.strokeStyle = ink + '29';
-          for (const dir of [-1, 1]) {
-            g.strokeText(key, 540 + dir * 114 * (1 - easeOut(age / 0.56)), y + dir * 323 + 20, 918);
-          }
-          g.restore();
-        }
-      }
+    if (abstract) {
+      editorial(g, byIndex.get(i), q, t, p, age, shot, style, shot.layout);
+    } else if (plan.literal) {
+      const y = 1390;
       const intro = easeOut(age / 0.42 + 0.15);
       g.save();
       g.translate(sign * 90 * (intro - 1), 0);

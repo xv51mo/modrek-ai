@@ -1,7 +1,11 @@
-import { exactScript, fullText, makeIdea, chat, hasSecret } from './desk.js?v=3';
-import { prepare, overlay } from './motion.js?v=3';
-import { produce, timing, soundtrack, wave } from './export.js?v=3';
-import { readClip, analyse, matchCuts, remix } from './reference.js?v=3';
+import { score } from './score.js?v=4';
+import { prepareEdit, editTiming, clipSize, renderEdit, bindEditor } from './editor.js?v=4';
+import { montage } from './cut.js?v=4';
+import { loadModel, ready, unload } from './local-chat.js?v=4';
+import { exactScript, fullText, makeIdea, chat, hasSecret } from './desk.js?v=4';
+import { prepare, overlay } from './motion.js?v=4';
+import { produce, timing, soundtrack, wave } from './export.js?v=4';
+import { readClip, matchCuts } from './reference.js?v=4';
 const $ = (id) => document.getElementById(id);
 const settings = { online: true, look: 'auto', voice: 'silent', logo: './watad/mark.svg' };
 let active, plan, toastTimer, file, resetLogo;
@@ -32,6 +36,7 @@ function changeFile(id, blob) {
   if (blob) link.href = URL.createObjectURL(blob);
 }
 const cloud = document.documentElement.dataset.studio === 'private';
+let useCloud = cloud;
 const buttons = [...document.querySelectorAll('[data-mode]')];
 const input = $('promptInput'),
   player = $('videoPlayer'),
@@ -41,6 +46,7 @@ let mode = 'idea',
   history = [],
   savedInputs = {},
   clip;
+const closeEditor = bindEditor(() => plan, run);
 const config = {
   idea: ['شنو نصنع اليوم', 'اكتب فكرة حتى أبحث عنها وأكتب السكربت…', 'إنشاء فيديو من فكرة', ''],
   script: [
@@ -83,6 +89,7 @@ function setMode(next) {
   $('resultSection').hidden = !plan || planMode !== mode;
   if (!cloud) $('privateLink').hash = mode;
   report();
+  closeEditor();
   panel(false);
   ideas(false);
   clipChoice();
@@ -90,11 +97,13 @@ function setMode(next) {
 function working(flag) {
   for (const b of [
     ...buttons,
-    ...document.querySelectorAll('#clipTools input,#clipTools select,#discussion button'),
+    ...document.querySelectorAll('#clipTools input,#clipTools select,#discussion button,#discussion input'),
     ...[
       'generateBtn',
       'openSettingsBtn',
       'reproduceBtn',
+      'editCuts',
+      'cutSave',
       'extras',
       'retry',
       'toggleEditScriptBtn',
@@ -109,14 +118,26 @@ function working(flag) {
 function clipChoice() {
   if (mode !== 'clip') return;
   const style = $('clipMode').value === 'style';
-  $('overlayOptions').hidden = style;
-  input.placeholder = style ? 'اكتب سكربت جديد نحرّكه على إيقاع الفيديو…' : config.clip[1];
+  $('musicLabel').hidden = !style || settings.voice !== 'silent';
+  $('muteClip').parentElement.hidden = style && (settings.voice !== 'silent' || $('musicClip').checked);
+  input.placeholder = style ? 'الصق سكربتك حتى نركّبه على نفس اللقطات…' : config.clip[1];
   $('modeNote').textContent = style
-    ? 'تقريب للألوان والقصّات، بدون اللقطات الأصلية'
+    ? settings.voice !== 'silent'
+      ? 'صوت الإعدادات يحلّ محلّ الصوت الأصلي.'
+      : 'نحتفظ باللقطات والتوقيت. قد تبقى كتابة الأصل.'
     : 'النص ينضاف فوق اللقطات، بدون قصّ الصورة';
 }
-$('clipMode').onchange = clipChoice;
+$('musicClip').onchange = clipChoice;
+$('clipMode').onchange = () => {
+  closeEditor();
+  clipChoice();
+  if (planMode === 'clip') {
+    planMode = null;
+    $('resultSection').hidden = true;
+  }
+};
 $('clipFile').onchange = () => {
+  closeEditor();
   clip = $('clipFile').files[0];
   const video = $('original');
   video.pause();
@@ -155,6 +176,7 @@ function references(node, list, report = '', wiki = false) {
   }
 }
 function panel(open) {
+  if (open) closeEditor();
   $('editScriptPanel').hidden = !open;
   $('toggleEditScriptBtn').setAttribute('aria-expanded', String(open));
   if (!open) return;
@@ -172,6 +194,9 @@ function showDraft(next, sound, notice) {
   changeFile('downloadVideoBtn');
   changeFile('downloadAudioBtn', sound ? wave(sound.buffer) : null);
   $('retry').hidden = true;
+  $('editCuts').hidden = !next.anchors;
+  $('resultSection').classList.toggle('clipResult', mode === 'clip');
+  $('resultSection').classList.toggle('wide', canvas.width >= canvas.height);
   $('sourceBtn').hidden = !next.sources.length;
   $('audioNotice').textContent = [next.warning, notice].filter(Boolean).join(' ');
   references($('sources'), next.sources, next.report, !!next.found);
@@ -182,6 +207,7 @@ function message(role, text, sources = [], topic = '', warning = '') {
   const bubble = document.createElement('div');
   bubble.className = 'message ' + role;
   const body = document.createElement('p');
+  body.dir = 'auto';
   body.textContent = text;
   bubble.append(body);
   if (warning) {
@@ -227,24 +253,86 @@ function message(role, text, sources = [], topic = '', warning = '') {
 }
 $('newChat').onclick = () => {
   history = [];
+  $('chatSearch').checked = false;
   $('messages').replaceChildren();
   input.value = '';
   report();
 };
+function refreshChat() {
+  $('cloudChat').hidden = cloud;
+  $('deviceIntro').hidden = useCloud || ready();
+  $('switchBrain').hidden = !cloud;
+  $('switchBrain').textContent = useCloud ? 'نموذج الجهاز' : 'العودة إلى Gemini';
+  $('chatStatus').textContent = useCloud ? 'Gemini · محادثة خاصة' : 'Qwen3 · على جهازك';
+  $('searchLabel').hidden = !useCloud;
+}
+$('switchBrain').onclick = () => {
+  if (active) return;
+  // Never include private on-device conversations in a request to a provider.
+  if (!useCloud && history.length) {
+    const draft = input.value;
+    $('newChat').click();
+    input.value = draft;
+    toast('بدأنا محادثة جديدة للحفاظ على خصوصية رسائلك المحلية');
+  }
+  useCloud = !useCloud;
+  $('chatSearch').checked = false;
+  refreshChat();
+  report();
+};
+$('loadBrain').onclick = async () => {
+  if (active) return;
+  active = new AbortController();
+  working(true);
+  report();
+  try {
+    await loadModel(active.signal, stage);
+    refreshChat();
+    input.focus();
+  } catch (e) {
+    if (!active.signal.aborted) report(e.message);
+  } finally {
+    active = null;
+    working(false);
+  }
+};
 async function converse(text, signal) {
+  if (!useCloud && !ready()) {
+    $('loadBrain').focus();
+    throw Error('اضغط «تحميل وتشغيل» حتى يجاوبك نموذج الجهاز، أو افتح محادثة Gemini الخاصة.');
+  }
   const past = history.slice();
   const pending = message('user', text);
   input.value = '';
-  stage('أجهّز الجواب…');
+  const response = document.createElement('div');
+  response.className = 'message pending';
+  response.textContent = '…';
+  $('messages').append(response);
+  $('messages').scrollTop = $('messages').scrollHeight;
+  stage(useCloud && $('chatSearch').checked ? 'أجهّز الرد مع البحث…' : 'أكتب الرد…');
+  $('pipelineWrap').scrollIntoView({ block: 'nearest' });
   try {
-    const result = await chat(text, past, settings.online, cloud, signal);
+    const result = await chat(text, past, $('chatSearch').checked, useCloud, signal, (part) => {
+      const panel = $('messages');
+      const atEnd = panel.scrollTop + panel.clientHeight >= panel.scrollHeight - 36;
+      response.textContent = part || '…';
+      if (atEnd) panel.scrollTop = panel.scrollHeight;
+    });
     signal.throwIfAborted();
-    message('assistant', result.answer, result.sources, result.topic, result.warning);
+    response.remove();
+    message('assistant', result.answer, result.sources);
   } catch (e) {
     pending.remove();
     history.pop();
     input.value = text;
+    if (useCloud && !signal.aborted)
+      throw Error(
+        (/[؀-ۿ]/.test(e.message) ? e.message : 'تعذّر الاتصال بـ Gemini.') +
+          ' رسالتك محفوظة، تگدر تعيد الإرسال أو تختار «نموذج الجهاز».',
+      );
     throw e;
+  } finally {
+    response.remove();
   }
 }
 async function run(existing) {
@@ -259,12 +347,16 @@ async function run(existing) {
   active = new AbortController();
   const { signal } = active;
   const onClip = mode === 'clip' && $('clipMode').value === 'overlay';
+  const edit = mode === 'clip' && !onClip;
   const mute = $('muteClip').checked;
+  const music = edit && settings.voice === 'silent' && $('musicClip').checked;
+  const originalAudio = edit && settings.voice === 'silent' && !mute && !music;
   let ctx,
     source,
     exporting = false;
   report();
   working(true);
+  closeEditor();
   panel(false);
   ideas(false);
   player.pause();
@@ -272,7 +364,11 @@ async function run(existing) {
   input.blur();
   try {
     if (mode === 'chat') return await converse(text.trim(), signal);
-    if ((onClip ? !mute : settings.voice !== 'silent') && window.AudioContext) {
+    if (ready()) {
+      await unload();
+      refreshChat();
+    }
+    if ((onClip ? !mute : music || originalAudio || settings.voice !== 'silent') && window.AudioContext) {
       ctx = new AudioContext();
       ctx.resume().catch(() => {});
     }
@@ -287,9 +383,9 @@ async function run(existing) {
     }
     if (mode === 'clip') {
       source = await readClip(clip, signal);
-      if (!onClip && !next.reference) {
-        stage('أحلّل الألوان وإيقاع القصّات…');
-        next.reference = await analyse(source.video, signal, () => {});
+      if (edit) {
+        stage('أحدّد القصّات ومكان النص…');
+        await prepareEdit(next, fullText(next), source.video, signal, stage, clip);
       }
     }
     let sound,
@@ -298,8 +394,12 @@ async function run(existing) {
       if (!ctx) throw Error('الصوت غير مدعوم على هالجهاز.');
       stage('أجهّز الصوت على جهازك…');
       try {
-        sound = await soundtrack(ctx, next.scenes, settings.voice === 'file' ? file : null, signal, (msg) =>
-          stage(msg),
+        sound = await soundtrack(
+          ctx,
+          next.scenes.filter((s) => s.line.trim()),
+          settings.voice === 'file' ? file : null,
+          signal,
+          (msg) => stage(msg),
         );
       } catch (e) {
         signal.throwIfAborted();
@@ -310,39 +410,58 @@ async function run(existing) {
     signal.throwIfAborted();
     const cuts = onClip
       ? matchCuts(next.scenes, { duration: source.video.duration, samples: [] })
-      : next.reference && !sound
-        ? matchCuts(next.scenes, next.reference)
+      : edit
+        ? editTiming(next, sound)
         : timing(next.scenes, sound);
     const duration = cuts.at(-1);
-    if (next.reference && sound) notice = 'وقت المشاهد يتبع الصوت، والألوان مأخوذة من الفيديو المرجعي.';
+    if (music) {
+      if (!ctx) throw Error('الصوت غير متاح بهالمتصفح.');
+      sound = score(ctx, cuts);
+    }
+    if (edit)
+      notice = [
+        notice,
+        next.reference.profile === 'launch'
+          ? 'مونتاج الإعلان · العناوين مركّبة على اللقطات الأصلية.'
+          : 'توزيع تلقائي للنص فوق اللقطات. الكتابة المدمجة تبقى ظاهرة.',
+        music ? 'موسيقى ومؤثرات بدون كلام.' : sound ? 'التوقيت يتبع الصوت الجديد.' : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
     if (duration < next.scenes.length * 0.35)
       throw Error('الفيديو أو التسجيل قصير جداً لهذا النص. اختار ملف أطول.');
     const logo = $('brandLogoImg');
     const renderer = onClip
       ? await overlay(next, logo, $('clipLogo').checked)
-      : await prepare(next, logo, settings.look);
+      : edit
+        ? await montage(next, logo, $('clipLogo').checked)
+        : await prepare(next, logo, settings.look);
     signal.throwIfAborted();
     canvas.width = 1080;
     canvas.height = 1920;
+    if (source) clipSize(canvas, source.video);
     const g = canvas.getContext('2d', { alpha: false });
     const draw = (t) => renderer(g, t, cuts);
-    if (!onClip) draw(0);
+    if (!source) draw(0);
     if (plan?.pages !== next.pages) plan?.pages.forEach((p) => p?.image?.close());
     plan = next;
     planMode = mode;
     showDraft(plan, sound, notice);
     exporting = true;
     stage('أصدّر الموشن…');
-    const video = onClip
-      ? await remix(
-          source.video,
+    const video = source
+      ? await renderEdit({
+          video: source.video,
+          clip,
           canvas,
-          (_, t) => draw(t),
+          plan: onClip ? { anchors: cuts } : next,
+          cuts,
           ctx,
-          mute,
+          sound,
+          originalAudio: onClip ? !mute : originalAudio,
           signal,
-          () => {},
-        )
+          render: renderer,
+        })
       : await produce(canvas, duration, draw, ctx, sound, signal, () => {});
     signal.throwIfAborted();
     const ext = video.type.includes('mp4') ? 'mp4' : 'webm';
@@ -350,7 +469,7 @@ async function run(existing) {
     changeFile(link.id, video);
     link.textContent = 'تحميل الفيديو · ' + ext.toUpperCase();
     link.download = 'watad.' + ext;
-    if (!onClip) {
+    if (!source) {
       draw(Math.min(0.95, cuts[1] * 0.5));
       player.poster = canvas.toDataURL('image/jpeg', 0.85);
     } else player.removeAttribute('poster');
@@ -376,7 +495,14 @@ $('editScriptPanel').onsubmit = (e) => {
   const revised = exactScript($('editVoiceInput').value);
   const headline = plan.literal ? revised.headline : $('editHookInput').value.trim() || revised.headline;
   if (!plan.literal) revised.scenes[0].title = headline;
-  run({ ...plan, scenes: revised.scenes, headline, edited: true, caption: $('caption').value.trim() });
+  run({
+    ...plan,
+    anchors: undefined,
+    scenes: revised.scenes,
+    headline,
+    edited: true,
+    caption: $('caption').value.trim(),
+  });
 };
 $('sourceBtn').onclick = () => $('citations').showModal();
 $('copyCaptionBtn').onclick = () =>
@@ -396,13 +522,11 @@ if (cloud) {
   $('privateLink').removeAttribute('href');
   $('privateLink').lastChild.nodeValue = ' مساحة خاصة';
   $('privacy').textContent =
-    'الأسئلة والأفكار تُرسل إلى Gemini للبحث والكتابة وقد تُحتسب من حصّتك. في حال تعذّره نستخدم ويكيبيديا ومكتبة وتد.';
+    'محادثة Gemini ترسل الحوار إلى Google وتستهلك من حصّتك. بحث الأفكار يستعين بويكيبيديا عند تعذّر Gemini. محادثة الجهاز تبقى محلية.';
   document.querySelector('#settings a').href = 'https://xv51mo.github.io/modrek-ai/modrek.html';
 }
-$('chatStatus').textContent = cloud ? 'مساعد Gemini الخاص' : 'مساعد وتد للبحث والتلخيص';
-setMode(
-  cloud && buttons.some((b) => b.dataset.mode === location.hash.slice(1)) ? location.hash.slice(1) : 'idea',
-);
+refreshChat();
+setMode(buttons.some((b) => b.dataset.mode === location.hash.slice(1)) ? location.hash.slice(1) : 'idea');
 function ideas(show) {
   $('ideas').hidden = !show;
   $('extras').setAttribute('aria-expanded', String(show));
@@ -505,6 +629,7 @@ $('settings').onsubmit = async (e) => {
   Object.assign(settings, { online: $('online').checked, voice, look: $('look').value, logo });
   $('brandLogoImg').src = logo;
   $('settingsModal').close();
+  clipChoice();
   try {
     localStorage.setItem('watad-preferences', JSON.stringify(settings));
     toast(plan ? 'تم الحفظ، أعد إنتاج الفيديو لتطبيق التغييرات' : 'تم الحفظ');
