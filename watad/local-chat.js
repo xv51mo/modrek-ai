@@ -63,13 +63,27 @@ export async function unload() {
   await current?.exit().catch(() => {});
 }
 export async function localChat(text, history, signal, partial = () => {}) {
+  return complete(
+    text,
+    history,
+    signal,
+    partial,
+    'أجب بالعربية بجمل قصيرة. التزم بالسؤال حصراً. لا تزد معلومات غير مطلوبة ولا تكرر الإجابة.',
+    420,
+  );
+}
+
+// A separate system role avoids treating writing instructions as part of the subject.
+export async function localScript(text, signal) {
+  const system =
+    'You write short Arabic video scripts. Return four connected sentences in Arabic. Begin with a vivid hook. Respect the exact subject and genre. No camera directions or invented facts. Arabic output only.';
+  return complete(text, [], signal, () => {}, system, 180);
+}
+async function complete(text, history, signal, partial, instructions, maxTokens) {
   if (!llama) throw Error('شغّل نموذج الجهاز أولاً.');
   const turn = (role, content) =>
     '<|im_start|>' + role + '\n' + content.replaceAll('<|', '‹|') + '<|im_end|>\n';
-  const system = turn(
-    'system',
-    'أجب بالعربية بجمل قصيرة. التزم بالسؤال حصراً. لا تزد معلومات غير مطلوبة ولا تكرر الإجابة. /no_think',
-  );
+  const system = turn('system', instructions + ' /no_think');
   let turns = history.slice(-12);
   let prompt;
   for (;;) {
@@ -91,7 +105,7 @@ export async function localChat(text, history, signal, partial = () => {}) {
   const answer = clean(
     await llama.createCompletion(prompt, {
       abortSignal: signal,
-      nPredict: 420,
+      nPredict: maxTokens,
       useCache: true,
       sampling: { temp: 0.22, top_k: 20, top_p: 0.8, penalty_repeat: 1.1 },
       onNewToken: (_id, _piece, s) => partial(clean(s)),

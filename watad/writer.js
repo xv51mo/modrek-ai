@@ -37,10 +37,18 @@ const compact = (s, n) =>
         .replace(/\s+\S*$/, '')
         .trim() + '…';
 export function topic(prompt) {
-  let q = prompt
+  const q = prompt
     .trim()
     .replace(
-      /^(?:(?:اريد|أريد|ممكن|انطيني|انطيني معلومات|سوي\s*لي|صمّم لي|اعمل لي|اكتب لي|احجيلي|تكلم|احكيلي|اشرح\s*لي|أشرح لي|فيديو|فديو|مقطع|ريلز?|موشن|قصير|معلومات|[\d٠-٩]+ ثاني[هة]|عن|موضوع|شنو (?:هو|هي)|ما ه[وي]|شلون (?:يشتغل|تشتغل|يعمل|تعمل)|كيف (?:يعمل|تعمل))\s+)+/u,
+      /^(?:(?:اريدك|أريدك|اريد منك|أريد منك|ياريت|ممكن|رجاء|لو سمحت|اريد|أريد|تكدر|تقدر|محتاج|ت?سوّ?ي\s*لي|ت?سوّ?ي|اصنعلي|اصنع|تكتب\s*لي|تكتب|اكتب\s*لي|اكتب|انشئ|أنشئ|صمّ?م\s*لي|صمّ?م|[اأ]عمل|لي|هات|عطني|انطيني|احجي\s*لي|احكي\s*لي|اشرح\s*لي|اشرح|عرفني|تشرحلي|فيديو|فديو|فيديوه|فديوه|ريلز?|مقطع|موشن|سكري?بت|بسيط|سريع|مختصر|قصير|احترافي|يتكلم|يحجي|يتحدث|يتناول|بخصوص|حول|عن|موضوع|معلومات|بالعراقي|باللهج[ةه] العراقي[ةه])(?:\s+|[،,:]+\s*))+/u,
+      '',
+    )
+    .replace(
+      /\s+(?:باللهج[ةه] العراقي[ةه]|بالعراقي|بشكل (?:مبسط|سريع|مختصر)|بدون مقدم[ةه]|لمد[ةه] [\d٠-٩]+ (?:ثاني[هة]|دقيق[هة]))[؟.!]*$/u,
+      '',
+    )
+    .replace(
+      /^(?:(?:لي|تكلم|أشرح لي|[\d٠-٩]+ ثاني[هة]|عن|موضوع|شنو (?:هو|هي)|ما ه[وي]|شلون (?:يشتغل|تشتغل|يعمل|تعمل)|كيف (?:يعمل|تعمل))\s+)+/u,
       '',
     )
     .replace(/[؟?!]+$/, '')
@@ -78,11 +86,33 @@ export function searchTopic(q) {
     .slice(0, 6)
     .join(' ');
 }
+function creativeKind(n) {
+  if (
+    /^(?:اخبار|خبر |ما هو |هل |ليش |كيف |شلون |تاريخ |حقيقه |قصه حقيقيه)|(?:ابحث|مصادر|موثق|تاريخي|قصه (?:تاسيس|نجاح|حقيقيه|حياه))/.test(
+      n,
+    )
+  )
+    return '';
+  if (
+    /^(?:ال)?(?:اعلان|اعلاني|ترويج|ترويجي|دعايه|برومو|تسويق|تسويقي|حمله اعلانيه)(?: |$)|^(?:ad|promo)\b/.test(
+      n,
+    )
+  )
+    return 'ad';
+  if (/^(?:قصه|حكايه|مشهد|فلم|فيلم|سيناريو|روايه|حوار|خيال)(?: |$)|^story\b/.test(n)) return 'story';
+  if (
+    /^(?:تهنئه|دعوه|رساله|خواطر|خاطره|قصيده|شعر|نشيد|تحفيز|تحفيزي|نص (?:تحفيزي|ادبي)|معايده)(?: |$)/.test(n)
+  )
+    return 'writing';
+  return '';
+}
+
 export function intent(text) {
   const q = topic(text),
     n = normalize(q);
-  const local = explainers.find((e) => e.match.test(n));
-  const tools = toolsFor(n);
+  const creative = creativeKind(n);
+  const local = !creative && explainers.find((e) => e.match.test(n));
+  const tools = !creative && toolsFor(n);
   const pair =
     q.match(
       /^(?:(?:شنو )?(?:الفرق بين|مقارن[ةه] بين|مقارن[ةه])\s+)(.{1,45}?)\s+(?:و|ضد\s+|vs\.?\s+)(.{1,45})$/i,
@@ -107,6 +137,7 @@ export function intent(text) {
   return {
     q,
     original: text,
+    creative,
     local,
     tools,
     category,
@@ -205,6 +236,21 @@ export function goodMatch(title, query) {
   if (hits < Math.ceil((ask.length * 2) / 3)) return 0;
   return hits / actual.length + hits / ask.length + (normalize(title) === normalize(query) ? 1 : 0);
 }
+// Keep the full question for ranking, but leave production instructions out of article titles.
+export function keywords(query) {
+  const filler =
+    /^(?:اريد|ممكن|احجيلي|تعرف|نعرف|تقدر|سويلي|تقريبا|يصير|تصير|يحدث|تحدث|يتكون|تتكون|يتشكل|تتشكل|يشتغلون|يشتغل|تشتغل|الشغل|يعمل|تعمل|تشتغلون|فيديو|فديو|ريلز|شرح|مبسط|سريع|تفصيلي|قصير|دقيقه|ثانيه|ليش|اللي|الي|منو|شلون|شنو|كم|هل|متي|وين|بالعراقي|وكيف|وليش|وشلون|عند|نستخدم|استخدم|موضوع|عن|حول|اهميه|فوائد|اضرار|معلومات|حقائق|شنهي|تاريخ|ماهي|ماهو)$/;
+  return query
+    .replace(/[؟!،:]/gu, ' ')
+    .split(/\s+/)
+    .filter((w) => {
+      const normalized = normalize(w);
+      return normalized && !filler.test(normalized) && !ignore.has(normalized);
+    })
+    .slice(0, 6)
+    .join(' ');
+}
+
 async function lookup(query, signal, focus) {
   const common = {
     action: 'query',
@@ -221,23 +267,55 @@ async function lookup(query, signal, focus) {
     pilicense: 'free',
     redirects: '1',
   };
-  async function pages(params) {
-    const url = 'https://ar.wikipedia.org/w/api.php?' + new URLSearchParams({ ...common, ...params });
+  async function pages(params, english = false) {
+    const domain = english ? 'en' : 'ar';
+    const options = english
+      ? {
+          action: 'query',
+          format: 'json',
+          formatversion: '2',
+          origin: '*',
+          redirects: '1',
+          prop: 'langlinks',
+          lllang: 'ar',
+        }
+      : common;
+    const url =
+      'https://' + domain + '.wikipedia.org/w/api.php?' + new URLSearchParams({ ...options, ...params });
     const r = await fetch(url, { signal, credentials: 'omit' });
     if (!r.ok) throw Error('البحث غير متاح');
     const response = await r.json();
     if (response.error) throw Error('تعذّر البحث');
     return (response.query?.pages || []).filter(
-      (p) => p.extract && p.title && !p.missing && !/\(توضيح\)/.test(p.title),
+      (p) =>
+        (english ? p.langlinks?.length : p.extract) && p.title && !p.missing && !/\(توضيح\)/.test(p.title),
     );
   }
-  const direct = await pages({ titles: query.replaceAll('|', ' ') });
-  const candidates = direct.length
-    ? direct
-    : (await pages({ generator: 'search', gsrsearch: query, gsrlimit: '4', gsrnamespace: '0' }))
-        .map((p) => ({ ...p, score: goodMatch(p.title, query) }))
+  const title = query.replaceAll('|', ' ');
+  const concise = keywords(title);
+  const candidates = await pages({ titles: title });
+  if (!candidates.length && concise && normalize(concise) !== normalize(title))
+    candidates.push(...(await pages({ titles: concise })));
+  if (!candidates.length && /^[A-Za-z][A-Za-z0-9 .+-]*$/.test(concise)) {
+    // English brand names can have a completely different Arabic title.
+    const [en] = await pages({ titles: concise }, true).catch(() => []);
+    const arabic = en?.langlinks?.find((link) => link.lang === 'ar')?.title;
+    if (arabic) candidates.push(...(await pages({ titles: arabic })));
+  }
+  if (!candidates.length) {
+    const matches = await pages({
+      generator: 'search',
+      gsrsearch: concise || title,
+      gsrlimit: '4',
+      gsrnamespace: '0',
+    });
+    candidates.push(
+      ...matches
+        .map((p) => ({ ...p, score: goodMatch(p.title, concise || title) }))
         .filter((p) => p.score > 0)
-        .sort((a, b) => b.score - a.score);
+        .sort((a, b) => b.score - a.score),
+    );
+  }
   for (const p of candidates) {
     const facts = rank(p.extract, focus || query, 5);
     if (facts.length)

@@ -1,4 +1,5 @@
-import { intent, research, draft, polish, direction } from './writer.js?v=4';
+import { intent, research, draft, polish, direction } from './writer.js?v=5';
+import { fromBrief, deviceDraft } from './ideas.js?v=5';
 
 export const hasSecret = (text) => /(?:AIza[\w-]{20,}|AQ\.[\w-]{25,}|sk-[\w-]{20,})/.test(text);
 const words = (s) => s.match(/\S+/gu) || [];
@@ -50,7 +51,7 @@ export const sourcesOnly = (rows) =>
         )
         .slice(0, 18)
     : [];
-export async function askStudio(mode, text, history, signal, search = false) {
+export async function askStudio(mode, text, history, signal, search = false, creative = false) {
   const r = await fetch('./api/studio', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Watad': 'studio' },
@@ -58,6 +59,7 @@ export async function askStudio(mode, text, history, signal, search = false) {
       mode,
       text,
       search,
+      ...(creative ? { creative } : {}),
       history: recentTurns(history),
     }),
     signal,
@@ -71,47 +73,69 @@ export async function askStudio(mode, text, history, signal, search = false) {
     if (typeof data.answer !== 'string' || !data.answer.trim()) throw Error('ما اكتمل الجواب، أعد المحاولة.');
     return data;
   }
-  if (!data.sources.length || !data.scenes?.length) throw Error('تعذّر توثيق البحث.');
+  const verified = data.sources.length > 0;
+  if (!Array.isArray(data.scenes) || !data.scenes.length || data.scenes.some((s) => !s?.line?.trim()))
+    throw Error('ما اكتمل السكربت.');
+  if (!verified && !['general', 'creative'].includes(data.basis)) throw Error('تعذّر توثيق البحث.');
   return {
     ...data,
-    category: 'بحث',
+    category: verified ? 'بحث' : 'كتابة',
     pages: [],
     found: 0,
-    google: true,
-    report: 'مصادر بحث Google',
+    google: verified,
+    warning:
+      verified && data.usedExcerpts
+        ? 'تعذّرت إعادة الصياغة، فرتّبت مقتطفات البحث الموثّقة كمشاهد.'
+        : verified || data.basis === 'creative'
+          ? ''
+          : 'مسوّدة من معرفة Gemini العامة، ما توفّرت مصادر للبحث. راجع الحقائق قبل النشر.',
+    report: verified ? 'مصادر بحث Google' : '',
     scenes: data.scenes.map((s, i) => ({
       ...s,
       art: direction(s.line, i) === 'chip' ? 'chip' : s.art || direction(s.line, i),
     })),
   };
 }
-export async function makeIdea(text, online, cloud, signal, stage) {
-  let warning = '';
+export async function makeIdea(text, online, cloud, signal, stage = () => {}, allowDownload = false) {
+  signal.throwIfAborted();
+  if (!text.trim()) throw Error('اكتب فكرة أولاً.');
+  if (hasSecret(text)) throw Error('احذف أي مفتاح خاص من النص.');
+  const req = intent(text);
+  let warning = '',
+    general;
   if (cloud && online) {
     try {
-      return await askStudio('idea', text, [], signal);
+      stage(req.creative ? 'أكتب السكربت من وصفك…' : 'أبحث عن مصادر لفكرتك…');
+      const story = await askStudio('idea', text, [], signal, false, !!req.creative);
+      signal.throwIfAborted();
+      if (story.google || story.basis === 'creative') return story;
+      general = story;
     } catch (e) {
       signal.throwIfAborted();
-      warning =
-        (/[\u0600-\u06ff]/.test(e.message) ? e.message : 'تعذّر الوصول إلى Gemini.') + ' استخدمت بحث وتد.';
+      warning = /[\u0600-\u06ff]/.test(e.message) ? e.message : 'تعذّر الوصول إلى Gemini.';
     }
   }
-  const req = intent(text);
-  const info = await research(req, online, signal);
-  stage();
-  if (!info.sources.length && !req.local && !req.tools) {
-    if (words(text).length < 8)
-      throw Error(
-        (warning ? warning + ' ' : '') +
-          'ما حصلت مصادر كافية لهالفكرة. حدّد الموضوع أكثر أو اختار «سكربت» حتى أستخدم كلامك حرفياً.',
-      );
-    return {
-      ...exactScript(text),
-      warning: [warning, 'ما حصلت مصادر مطابقة، استخدمت نصّك فقط.'].filter(Boolean).join(' '),
-    };
+  if (!req.creative) {
+    const info = await research(req, online, signal);
+    stage('أرتّب السكربت…');
+    if (!req.local && !req.tools && general && (req.category === 'أخبار' || !info.found)) return general;
+    if (info.sources.length && (!req.pair || req.local || info.found === 2)) {
+      const plan = await polish(draft(req, info), globalThis.LanguageModel, signal);
+      return { ...plan, warning: warning && warning + ' استخدمت مراجع وتد.' };
+    }
+    if (general) return general;
   }
-  const plan = await polish(draft(req, info), globalThis.LanguageModel, signal);
-  return { ...plan, warning };
+  stage('أصيغ مسوّدة من فكرتك…');
+  let plan;
+  try {
+    plan = await deviceDraft(req, signal, stage, allowDownload);
+  } catch (e) {
+    signal.throwIfAborted();
+    warning = warning || 'تعذّر تشغيل نموذج الجهاز.';
+  }
+  signal.throwIfAborted();
+  plan ??= fromBrief(req);
+  return { ...plan, warning: [warning, plan.warning].filter(Boolean).join(' ') };
 }
 // Keep whole exchanges so an assistant message never becomes the opening instruction.
 export function recentTurns(history) {
@@ -128,6 +152,6 @@ export function recentTurns(history) {
 }
 export async function chat(text, history, search, cloud, signal, partial) {
   if (cloud) return askStudio('chat', text, history, signal, search);
-  const { localChat } = await import('./local-chat.js?v=4');
+  const { localChat } = await import('./local-chat.js?v=5');
   return localChat(text, history, signal, partial);
 }

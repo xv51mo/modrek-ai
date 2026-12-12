@@ -177,3 +177,156 @@ test('blank shots, unusual punctuation and long scripts keep every word', () => 
 test('invalid media does not reach the decoder', () => {
   assert.throws(() => videoTrack(new Uint8Array(128)));
 });
+
+import { makeIdea } from './watad/desk.js';
+import { keywords } from './watad/writer.js';
+const fresh = () => new AbortController().signal;
+
+test('فكرة قصيرة ومخصصة تعمل دون مصدر أو اتصال ولا تتحول إلى سكربت حرفي', async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls++;
+    throw Error('offline');
+  });
+  for (const q of [
+    'فانوس',
+    'يوم الخط العربي',
+    'أريد فيديو قصير عن مطبخ خالتي لمياء بالبصرة وأكلات يوم الجمعة',
+  ]) {
+    const plan = await makeIdea(q, false, false, fresh());
+    assert.equal(plan.sources.length, 0);
+    assert.ok(plan.scenes.length >= 2);
+    assert.ok(!plan.literal);
+    assert.match(plan.warning, /توثيق/);
+    assert.ok(fullText(plan).includes(intent(q).q));
+  }
+  assert.equal(calls, 0);
+  const offline = await makeIdea('مشتل دارنا', true, false, fresh());
+  assert.equal(offline.basis, 'brief');
+  assert.ok(calls > 0);
+});
+
+test('القصص والإعلانات تتخطى البحث مع الاحتفاظ بالطلب الأصلي', async (t) => {
+  const prompts = [
+    'ممكن تكتبلي قصة عن قط ضايع',
+    'سويلي ريلز إعلان لمخبز ورد بالبصرة',
+    'تهنئة بمناسبة التخرج',
+  ];
+  const received = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    received.push([url, JSON.parse(options.body)]);
+    return Response.json({
+      basis: 'creative',
+      scenes: [{ line: 'حكاية يوم جديد' }, { line: 'خاتمة اليوم' }],
+      sources: [],
+    });
+  });
+  for (const text of prompts) {
+    const plan = await makeIdea(text, true, true, fresh());
+    assert.equal(plan.basis, 'creative');
+    assert.equal(plan.google, false);
+    assert.equal(plan.warning, '');
+    const local = await makeIdea(text, true, false, fresh());
+    assert.equal(local.basis, 'brief');
+  }
+  assert.deepEqual(
+    received.map(([url, b]) => [url, b.creative, b.text]),
+    prompts.map((s) => ['./api/studio', true, s]),
+  );
+  assert.equal(intent('قصة تأسيس بغداد').creative, '');
+});
+
+test('Gemini بلا مراجع يبقى مسوّدة، والحدّ لا يوقف الإنتاج ولا يكرّر الاستدعاء', async (t) => {
+  let jobs = 0;
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (url !== './api/studio') return Response.json({ query: { pages: [] } });
+    if (++jobs === 1)
+      return Response.json({
+        basis: 'general',
+        scenes: [{ line: 'أول مرة شفت ضباب؟' }, { line: 'خلينا نشوف شلون يصير.' }],
+        sources: [],
+      });
+    return Response.json({ error: 'انتهت حصّة Gemini.' }, { status: 429 });
+  });
+  const draft = await makeIdea('ضباب', true, true, fresh());
+  assert.equal(draft.basis, 'general');
+  assert.match(draft.warning, /معرفة Gemini/);
+  assert.equal(draft.sources.length, 0);
+  const quota = await makeIdea('موضوع غريب', true, true, fresh());
+  assert.equal(quota.basis, 'brief');
+  assert.match(quota.warning, /حصّة/);
+  assert.equal(jobs, 2);
+});
+
+test('بحث عراقي قصير وربط العنوان الإنجليزي بصفحة عربية', async (t) => {
+  assert.equal(keywords(intent('اريدك تسويلي ريلز عن شلون تتكون الغيوم؟').queries[0]), 'الغيوم');
+  assert.equal(intent('فيديو عن الثورة العراقية').q, 'الثورة العراقية');
+  const queries = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const u = new URL(url),
+      title = u.searchParams.get('titles');
+    queries.push(title);
+    const page =
+      u.hostname === 'en.wikipedia.org'
+        ? { title, langlinks: [{ lang: 'ar', title: 'زرافة' }] }
+        : ['الغيوم', 'زرافة'].includes(title)
+          ? {
+              title,
+              pageid: 65,
+              extract:
+                title +
+                ' موضوع المقالة التي نستخدمها للتحقق من البحث. وردت في المقالة تفاصيل مهمة عن تاريخ الاكتشاف.',
+            }
+          : null;
+    return Response.json({ query: { pages: page ? [page] : [] } });
+  });
+  for (const q of ['شلون تتكون الغيوم؟', 'Giraffe']) {
+    const plan = await makeIdea(q, true, false, fresh());
+    assert.equal(plan.found, 1);
+    assert.equal(plan.sources.length, 1);
+  }
+  assert.ok(queries.includes('زرافة'));
+});
+test('إلغاء العمل أو لصق مفتاح لا ينشئ مسوّدة ولا يرسل استعلاماً', async (t) => {
+  const c = new AbortController();
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls++;
+    c.abort();
+    throw c.signal.reason;
+  });
+  await assert.rejects(makeIdea('AQ.' + 'x'.repeat(40), true, true, c.signal), /مفتاح/);
+  await assert.rejects(makeIdea('   ', true, true, c.signal), /اكتب/);
+  assert.equal(calls, 0);
+  await assert.rejects(makeIdea('موضوعي', true, true, c.signal), { name: 'AbortError' });
+  assert.equal(calls, 1);
+});
+
+test('نموذج الجهاز يكتب لموضوع جديد ونرفض نسخ التعليمات والتكرار بدل السكربت', async (t) => {
+  const valid =
+    'شارع المتنبي من الأماكن المعروفة ببيع الكتب في بغداد.\nيتجوّل القرّاء بين المكتبات، ومن عنوان لعنوان يكتشفون عوالم جديدة.';
+  let answer = valid;
+  const original = globalThis.LanguageModel;
+  globalThis.LanguageModel = {
+    availability: async () => 'available',
+    create: async () => ({ prompt: async () => answer, destroy() {} }),
+  };
+  t.after(() => {
+    if (original) globalThis.LanguageModel = original;
+    else delete globalThis.LanguageModel;
+  });
+  const run = () => makeIdea('شارع المتنبي', false, false, fresh());
+  const a = await run();
+  assert.equal(a.basis, 'device');
+  assert.equal(fullText(a), valid);
+  answer = valid + '\nبدون عناوين وبدون ترقيم وبدون أي مقدمات.';
+  assert.equal((await run()).basis, 'brief');
+  answer = 'شارع المتنبي.\nشارع المتنبي.\nشارع المتنبي فقط.';
+  assert.equal((await run()).basis, 'brief');
+  answer = valid + '\nتأسس سنة 1234.';
+  assert.equal((await run()).basis, 'brief');
+  answer = 'في فيديو قصير، يظهر شارع المتنبي بين مكتبات بغداد.\nتتنقل الكاميرا بين الباعة في السوق القديم.';
+  assert.equal((await run()).basis, 'brief');
+  answer = 'إعلان لمخبز في البصرة\nتجد عندنا كل ما ترغب فيه من نباتات داخلية للبيت والحديقة.';
+  assert.equal((await makeIdea('إعلان لمخبز ورد بالبصرة', false, false, fresh())).basis, 'brief');
+});

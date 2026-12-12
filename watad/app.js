@@ -1,16 +1,23 @@
 import { score } from './score.js?v=4';
 import { prepareEdit, editTiming, clipSize, renderEdit, bindEditor } from './editor.js?v=4';
 import { montage } from './cut.js?v=4';
-import { loadModel, ready, unload } from './local-chat.js?v=4';
-import { exactScript, fullText, makeIdea, chat, hasSecret } from './desk.js?v=4';
+import { loadModel, ready, unload } from './local-chat.js?v=5';
+import { exactScript, fullText, makeIdea, chat, hasSecret } from './desk.js?v=5';
 import { prepare, overlay } from './motion.js?v=4';
 import { produce, timing, soundtrack, wave } from './export.js?v=4';
 import { readClip, matchCuts } from './reference.js?v=4';
 const $ = (id) => document.getElementById(id);
-const settings = { online: true, look: 'auto', voice: 'silent', logo: './watad/mark.svg' };
+const settings = {
+  deviceDraft: false,
+  online: true,
+  look: 'auto',
+  voice: 'silent',
+  logo: './watad/mark.svg',
+};
 let active, plan, toastTimer, file, resetLogo;
 try {
   const saved = JSON.parse(localStorage.getItem('watad-preferences') || '{}');
+  settings.deviceDraft = saved.deviceDraft === true;
   if (saved.online === false) settings.online = false;
   if (['auto', 'night', 'print'].includes(saved.look)) settings.look = saved.look;
   if (saved.voice === 'kareem') settings.voice = 'kareem';
@@ -48,7 +55,7 @@ let mode = 'idea',
   clip;
 const closeEditor = bindEditor(() => plan, run);
 const config = {
-  idea: ['شنو نصنع اليوم', 'اكتب فكرة حتى أبحث عنها وأكتب السكربت…', 'إنشاء فيديو من فكرة', ''],
+  idea: ['شنو نصنع اليوم', 'اكتب موضوع، سؤال، قصة أو إعلان حتى لو بكلمتين…', 'إنشاء فيديو من فكرة', ''],
   script: [
     'شنو السكربت',
     'الصق السكربت كامل، بكل تفاصيله…',
@@ -364,7 +371,7 @@ async function run(existing) {
   input.blur();
   try {
     if (mode === 'chat') return await converse(text.trim(), signal);
-    if (ready()) {
+    if (ready() && (mode !== 'idea' || existing)) {
       await unload();
       refreshChat();
     }
@@ -378,7 +385,14 @@ async function run(existing) {
     if (!next) {
       if (mode === 'idea') {
         stage(settings.online ? 'أبحث وأراجع المعلومات…' : 'أراجع مكتبة وتد…');
-        next = await makeIdea(text.trim(), settings.online, cloud, signal, () => stage('أرتّب السكربت…'));
+        try {
+          next = await makeIdea(text.trim(), settings.online, cloud, signal, stage, settings.deviceDraft);
+        } finally {
+          if (ready()) {
+            await unload();
+            refreshChat();
+          }
+        }
       } else next = exactScript(text);
     }
     if (mode === 'clip') {
@@ -522,7 +536,7 @@ if (cloud) {
   $('privateLink').removeAttribute('href');
   $('privateLink').lastChild.nodeValue = ' مساحة خاصة';
   $('privacy').textContent =
-    'محادثة Gemini ترسل الحوار إلى Google وتستهلك من حصّتك. بحث الأفكار يستعين بويكيبيديا عند تعذّر Gemini. محادثة الجهاز تبقى محلية.';
+    'المحادثة والأفكار عند تفعيل البحث تستخدم Gemini من حصّتك. إذا ما توفّرت مراجع، نجرّب ويكيبيديا للمواضيع المعلوماتية. محادثة الجهاز تبقى محلية.';
   document.querySelector('#settings a').href = 'https://xv51mo.github.io/modrek-ai/modrek.html';
 }
 refreshChat();
@@ -586,6 +600,7 @@ $('openSettingsBtn').onclick = () => {
   $('logoFile').value = '';
   $('audioFile').value = '';
   $('online').checked = settings.online;
+  $('deviceDraft').checked = settings.deviceDraft;
   $('look').value = settings.look;
   $('voice').value = settings.voice;
   voiceMode();
@@ -626,7 +641,13 @@ $('settings').onsubmit = async (e) => {
     }
   }
   file = audio;
-  Object.assign(settings, { online: $('online').checked, voice, look: $('look').value, logo });
+  Object.assign(settings, {
+    deviceDraft: $('deviceDraft').checked,
+    online: $('online').checked,
+    voice,
+    look: $('look').value,
+    logo,
+  });
   $('brandLogoImg').src = logo;
   $('settingsModal').close();
   clipChoice();
