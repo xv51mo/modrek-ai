@@ -12,8 +12,8 @@
     <title>وَتَد تِك | WATAD TECH</title>
     <link rel="icon" href="./watad/mark.svg" />
     <link rel="preload" href="./watad/fonts/kufi.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="stylesheet" href="./watad/style.css?v=4" />
-    <script type="module" src="./watad/app.js?v=5"></script>
+    <link rel="stylesheet" href="./watad/style.css?v=6" />
+    <script type="module" src="./watad/app.js?v=6"></script>
   </head>
   <body>
     <header>
@@ -120,12 +120,13 @@
           aria-label="فكرة الفيديو"
           rows="3"
           dir="auto"
-          placeholder="اكتب أي موضوع أو فكرة (أدوات، أخبار، شروحات، مراجعات)..."
+          placeholder="اكتب فكرتك أو سؤالك بطريقتك…"
         ></textarea>
         <div class="bar">
           <button type="button" id="extras" aria-expanded="false" aria-controls="ideas">
             <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>أمثلة
           </button>
+          <button type="button" class="quiet" id="privateIdea" hidden>انقل فكرتي لـ Gemini الخاص</button>
           <small id="modeNote" class="note" hidden></small>
           <button class="primary" id="generateBtn" aria-label="إنشاء الفيديو" title="إنشاء الفيديو">
             <svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
@@ -144,6 +145,21 @@
         <button id="cancel" class="quiet">إيقاف</button>
       </section>
       <p id="error" class="warning" role="alert" hidden></p>
+      <form id="ideaReview" class="shell" hidden aria-labelledby="reviewHeading">
+        <div class="bar">
+          <h2 id="reviewHeading">راجع السكربت</h2>
+          <button type="button" class="quiet" id="hideReview">إغلاق</button>
+        </div>
+        <p id="reviewNote" class="warning" role="status"></p>
+        <label><span id="reviewLabel">السكربت</span>
+          <textarea required rows="5" id="reviewBody" dir="auto"></textarea>
+        </label>
+        <details id="reviewEvidence"><summary>شوف المراجع</summary><div id="reviewLinks"></div></details>
+        <div class="actions">
+          <button class="primary" id="acceptReview">إنتاج الفيديو</button>
+          <button type="button" id="rewriteIdea">إعادة المحاولة</button>
+        </div>
+      </form>
       <section id="resultSection" class="shell" hidden aria-label="مسودة الفيديو">
         <div class="view">
           <canvas id="renderCanvas" width="1080" height="1920" aria-label="معاينة الموشن"></canvas>

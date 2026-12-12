@@ -775,3 +775,32 @@ body[data-view='chat'] .assistant {
   height: auto;
   object-fit: contain;
 }
+
+#ideaReview {
+  margin-top: 16px;
+  display: grid;
+  gap: 12px;
+}
+#reviewBody {
+  line-height: 1.9;
+  font-size: 16px;
+  min-height: 104px;
+  field-sizing: content;
+  max-height: 40vh;
+}
+#reviewLinks {
+  display: grid;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+#privateIdea {
+  color: #65dfbf;
+  font-size: 14px;
+  line-height: 1.6;
+  text-align: center;
+  padding: 4px;
+}
+#composer .bar:has(#privateIdea:not([hidden])) {
+  gap: 6px;
+}
+#generateBtn { flex-shrink: 0; }

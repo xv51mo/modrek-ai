@@ -1,5 +1,5 @@
-import { intent, research, draft, polish, direction } from './writer.js?v=5';
-import { fromBrief, deviceDraft } from './ideas.js?v=5';
+import { intent, research, draft, polish, direction } from './writer.js?v=6';
+import { fromBrief, deviceDraft, checkIdea } from './ideas.js?v=6';
 
 export const hasSecret = (text) => /(?:AIza[\w-]{20,}|AQ\.[\w-]{25,}|sk-[\w-]{20,})/.test(text);
 const words = (s) => s.match(/\S+/gu) || [];
@@ -108,7 +108,7 @@ export async function makeIdea(text, online, cloud, signal, stage = () => {}, al
       stage(req.creative ? 'أكتب السكربت من وصفك…' : 'أبحث عن مصادر لفكرتك…');
       const story = await askStudio('idea', text, [], signal, false, !!req.creative);
       signal.throwIfAborted();
-      if (story.google || story.basis === 'creative') return story;
+      if (story.google || story.basis === 'creative') return checkIdea(story, req);
       general = story;
     } catch (e) {
       signal.throwIfAborted();
@@ -118,12 +118,17 @@ export async function makeIdea(text, online, cloud, signal, stage = () => {}, al
   if (!req.creative) {
     const info = await research(req, online, signal);
     stage('أرتّب السكربت…');
-    if (!req.local && !req.tools && general && (req.category === 'أخبار' || !info.found)) return general;
+    // An answer to the actual question is preferable to a generic biography
+    // returned for the same keyword. Keep its unverified status visible.
+    if (general && (req.category === 'أخبار' || !info.found || info.pages.some((p) => p?.missingAngle))) {
+      info.pages.forEach((p) => p?.image?.close());
+      return checkIdea(general, req);
+    }
     if (info.sources.length && (!req.pair || req.local || info.found === 2)) {
       const plan = await polish(draft(req, info), globalThis.LanguageModel, signal);
-      return { ...plan, warning: warning && warning + ' استخدمت مراجع وتد.' };
+      return checkIdea({ ...plan, warning: warning && warning + ' استخدمت مراجع وتد.' }, req);
     }
-    if (general) return general;
+    if (general) return checkIdea(general, req);
   }
   stage('أصيغ مسوّدة من فكرتك…');
   let plan;
@@ -134,7 +139,7 @@ export async function makeIdea(text, online, cloud, signal, stage = () => {}, al
     warning = warning || 'تعذّر تشغيل نموذج الجهاز.';
   }
   signal.throwIfAborted();
-  plan ??= fromBrief(req);
+  plan = plan ? checkIdea(plan, req) : fromBrief(req);
   return { ...plan, warning: [warning, plan.warning].filter(Boolean).join(' ') };
 }
 // Keep whole exchanges so an assistant message never becomes the opening instruction.
@@ -152,6 +157,6 @@ export function recentTurns(history) {
 }
 export async function chat(text, history, search, cloud, signal, partial) {
   if (cloud) return askStudio('chat', text, history, signal, search);
-  const { localChat } = await import('./local-chat.js?v=5');
+  const { localChat } = await import('./local-chat.js?v=6');
   return localChat(text, history, signal, partial);
 }

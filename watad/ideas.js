@@ -1,4 +1,4 @@
-import { chunk, direction, normalize } from './writer.js?v=5';
+import { chunk, direction, normalize } from './writer.js?v=6';
 
 const subject = (text) =>
   text
@@ -34,91 +34,42 @@ function planFor(req, lines, warning, basis) {
   };
 }
 
-// Last resort for devices without a model or web evidence. Do not present
-// an unknown claim as a fact, or fabricate dates, product specs or citations.
+// Keep user copy recoverable without turning an unanswered question or a
+// creative brief into a made-up story, ad, news item or set of filler questions.
 export function fromBrief(req) {
-  const parts = subject(req.q)
-    .split(/[\n؛،!?؟]+|\.(?=\s|$)/u)
-    .map((x) => x.trim())
-    .filter(Boolean);
-  const [first, ...details] = parts.length ? parts : [req.q];
-  const [focus, ...rest] = chunk(first, 12);
-  const body = [...rest, ...details];
-  let lines;
-  if (req.creative === 'ad') {
-    const name = focus.split(/\s+(?:يقدّم|يقدم|يوفّر|يوفر|يبيع|لبيع|متخصص|مختص|بيه|بيها)\s+/)[0];
-    const pitch = focus.slice(name.length).trim();
-    lines = [name, ...(pitch ? [pitch] : []), ...body];
-    if (lines.length < 3) {
-      const hook = /مطعم|مخبز|مقهى|حلويات|كافيه|مطبخ/.test(name)
-        ? 'أكو طعم يخليك ترجع لنفس المكان، تذكر آخر مرة حسّيت بيه؟'
-        : /تطبيق|منص[ةه]|برنامج/.test(name)
-          ? 'لو تگدر تختصر خطوة من يومك، شنو تختار؟'
-          : 'إذا هالتفصيلة تفرق وياك، خلّينا نتعرّف.';
-      lines.unshift(hook);
-    }
-    lines.push('راسلنا حتى تعرف أكثر عن ' + name + '.');
-  } else if (req.creative === 'story') {
-    const who = focus.split(/\s+/)[0];
-    if (body.length) lines = [focus, ...body];
-    else if (/ضايع|ضاع|تائه|مفقود|تايه|يدوّر|يبحث/.test(focus))
-      lines = [
-        focus + '، والليل قرب.',
-        'رجع لنفس الزاوية اللي مرّ بيها الصبح.',
-        'بين أصوات الشارع سمع صوت يعرفه زين.',
-        'ركض باتجاه الصوت، ولكى باب البيت مفتوح والكل ينتظره.',
-      ];
-    else
-      lines = [
-        'تخيّل المشهد… ' + focus + '.',
-        'وفجأة، كل شي حوله توقّف، حتى عقارب الساعة.',
-        'طلعت قدّامه ورقة مكتوب عليها «إذا تريد الوقت يرجع، غيّر نهاية الحكاية».',
-        'شطب آخر كلمة وكتب «البداية».',
-        'دقّت الساعة، وابتدت حكاية ' + who + ' من جديد.',
-      ];
-  } else if (req.creative === 'writing') {
-    lines = /تهنئ|معايد/.test(req.q)
-      ? [focus, ...body, 'ألف مبروك من القلب، عسى هالفرحة تدوم.', 'وكل يوم جاي يحمل إلكم فرحة أكبر.']
-      : [
-          focus,
-          ...body,
-          'مرّات نأجّل الكلمة الحلوة وننتظر الوقت المناسب.',
-          'اليوم حبيت أگولها، لأن هاللحظة تعنيلي هواية.',
-        ];
-  } else if (req.pair) {
-    const [a, b] = req.pair;
-    lines = [
-      a + ' لو ' + b + '؟',
-      'اختار شغلة تهمّك وجرّبها بنفس الظروف على الاثنين.',
-      'شنو اللي عجبك بأول تجربة ويّه ' + a + '؟',
-      'ولمن جرّبت ' + b + '، شنو تغيّر بالنتيجة؟',
-    ];
-  } else if (req.category === 'أخبار') {
-    lines = [
-      'شنو نعرف عن هالخبر؟',
-      focus,
-      ...body,
-      'قبل ما نعتمده، وين نُشر أول مرّة؟',
-      'نحتاج نراجع المصدر الأصلي وتاريخ الإعلان حتى نتأكد.',
-    ];
-  } else if (body.length) {
-    lines = [focus, ...body];
-  } else {
-    const isQuestion = /^(?:ليش|كم|شلون|كيف|منو|متى|وين|شنو|هل|لماذا|من هو|ما هي|شنهي)\s/.test(first);
-    lines = [
-      isQuestion ? first + '؟' : 'شنو أول شي يخطر ببالك من تسمع «' + first + '»؟',
-      'تخيّل تريد تشرحها لصديقك بمثال من يومك.',
-      'أي مثال تختار، وشلون تتأكد إنّه يشرح الفكرة صح؟',
-    ];
-  }
-  return planFor(
-    req,
-    lines,
-    req.creative
-      ? 'مسوّدة من قالب محلي ووصفك. تگدر تعدّلها قبل النشر.'
-      : 'مسوّدة مبدئية من فكرتك بلا توثيق. راجعها قبل النشر.',
-    'brief',
-  );
+  const plan = planFor(req, [req.q], 'ما توفّر سكربت لهالطلب. احتفظت بنصّك مثل ما هو.', 'brief');
+  return { ...plan, review: true, caption: '', original: req.original };
+}
+
+export function reviewReason(story, req) {
+  const lines = story.scenes.map((s) => s.line.trim());
+  const joined = lines.join(' ');
+  const normalized = lines.map(normalize);
+  if (
+    lines.length < 2 ||
+    new Set(normalized).size !== lines.length ||
+    lines.every((l) => /[؟?]$/.test(l)) ||
+    normalize(joined) === normalize(req.original) ||
+    /تريد تشرحها لصديقك|حتى تتأكد إنه يشرح|شنو أول شي يخطر ببالك|بدون ترقيم|أدخل عنوان|اكتب (?:هنا|وصف المشهد)/.test(
+      joined,
+    )
+  )
+    return 'الرد مكرّر أو ما بيه جواب واضح. راجعه قبل التحريك.';
+  if (story.basis === 'general') return story.warning;
+  if (story.basis === 'device') return story.warning;
+  if (story.usedExcerpts) return story.warning;
+  if (story.found && !req.local && !req.tools && !req.pair && /^(?:منو|من |متى|كم )/.test(req.question))
+    return 'هذا مقتطف من ويكيبيديا. راجع التفاصيل بالمصدر قبل التحريك.';
+  if (story.pages?.some((p) => p?.missingAngle))
+    return 'المقال يذكر الموضوع، بس ما لقيت فيه جواب مباشر لسؤالك. راجع المقتطفات قبل التحريك.';
+  return '';
+}
+
+export function checkIdea(story, req) {
+  const reason = reviewReason(story, req);
+  return reason
+    ? { ...story, review: true, warning: [...new Set([story.warning, reason].filter(Boolean))].join(' ') }
+    : story;
 }
 
 const task =
@@ -153,7 +104,7 @@ export async function deviceDraft(req, signal, stage, allowDownload) {
     signal.throwIfAborted();
   }
   if (!raw) {
-    const { ready, loadModel, localScript } = await import('./local-chat.js?v=5');
+    const { ready, loadModel, localScript } = await import('./local-chat.js?v=6');
     if (!ready() && !allowDownload) return;
     if (!ready()) await loadModel(signal, stage);
     stage('نموذج الجهاز يكتب السكربت…');

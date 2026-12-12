@@ -10,7 +10,7 @@ async function offline(text) {
 test('أرقام عربية وعدد الأدوات والمجال', async () => {
   const plan = await offline('سويلي فيديو عن أفضل ٣ أدوات ذكاء اصطناعي للبرمجة');
   assert.deepEqual(
-    plan.scenes.slice(1, -1).map((x) => x.title),
+    plan.scenes.slice(1).map((x) => x.title),
     ['Cursor', 'Claude Code', 'GitHub Copilot'],
   );
   assert.equal(plan.sources.length, 3);
@@ -63,7 +63,7 @@ test('لا يُحمّل نموذج الجهاز تلقائياً ولا يقبل
   assert.equal(await polish(plan, model, signal), plan);
   const session = {
     destroy() {},
-    prompt: async () => JSON.stringify(plan.scenes.slice(1, -1).map((s) => s.line + '1000')),
+    prompt: async () => JSON.stringify(plan.scenes.slice(1).map((s) => s.line + '1000')),
   };
   assert.equal(
     await polish(plan, { availability: async () => 'available', create: async () => session }, signal),
@@ -182,7 +182,7 @@ import { makeIdea } from './watad/desk.js';
 import { keywords } from './watad/writer.js';
 const fresh = () => new AbortController().signal;
 
-test('فكرة قصيرة ومخصصة تعمل دون مصدر أو اتصال ولا تتحول إلى سكربت حرفي', async (t) => {
+test('إذا انقطع البحث نعرض الأصل للمراجعة ولا نولّد أسئلة أو دعايات', async (t) => {
   let calls = 0;
   t.mock.method(globalThis, 'fetch', async () => {
     calls++;
@@ -195,10 +195,10 @@ test('فكرة قصيرة ومخصصة تعمل دون مصدر أو اتصال 
   ]) {
     const plan = await makeIdea(q, false, false, fresh());
     assert.equal(plan.sources.length, 0);
-    assert.ok(plan.scenes.length >= 2);
-    assert.ok(!plan.literal);
-    assert.match(plan.warning, /توثيق/);
-    assert.ok(fullText(plan).includes(intent(q).q));
+    assert.equal(plan.review, true);
+    assert.equal(plan.original, q);
+    assert.equal(fullText(plan), intent(q).q);
+    assert.doesNotMatch(fullText(plan), /تابع وتد|تخيّل تريد تشرحها|أول شي يخطر/);
   }
   assert.equal(calls, 0);
   const offline = await makeIdea('مشتل دارنا', true, false, fresh());
@@ -250,6 +250,7 @@ test('Gemini بلا مراجع يبقى مسوّدة، والحدّ لا يوق�
   });
   const draft = await makeIdea('ضباب', true, true, fresh());
   assert.equal(draft.basis, 'general');
+  assert.equal(draft.review, true);
   assert.match(draft.warning, /معرفة Gemini/);
   assert.equal(draft.sources.length, 0);
   const quota = await makeIdea('موضوع غريب', true, true, fresh());
@@ -318,6 +319,7 @@ test('نموذج الجهاز يكتب لموضوع جديد ونرفض نسخ �
   const run = () => makeIdea('شارع المتنبي', false, false, fresh());
   const a = await run();
   assert.equal(a.basis, 'device');
+  assert.equal(a.review, true);
   assert.equal(fullText(a), valid);
   answer = valid + '\nبدون عناوين وبدون ترقيم وبدون أي مقدمات.';
   assert.equal((await run()).basis, 'brief');
@@ -329,4 +331,70 @@ test('نموذج الجهاز يكتب لموضوع جديد ونرفض نسخ �
   assert.equal((await run()).basis, 'brief');
   answer = 'إعلان لمخبز في البصرة\nتجد عندنا كل ما ترغب فيه من نباتات داخلية للبيت والحديقة.';
   assert.equal((await makeIdea('إعلان لمخبز ورد بالبصرة', false, false, fresh())).basis, 'brief');
+});
+
+test('نختار المعلومة المطابقة للسؤال حتى لو عنوان سيرة المخترع مختلف', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const params = new URL(url).searchParams;
+    return Response.json({
+      query: {
+        pages: params.has('generator')
+          ? [
+              {
+                title: 'عدسات الضوء',
+                pageid: 101,
+                extract:
+                  'اخترع العالم هذا المجهر في القرن الماضي. وُضع المكيف في غرفة منفصلة عن أجهزة المختبر.',
+              },
+              {
+                title: 'ويليس كارير',
+                pageid: 104,
+                extract:
+                  'ويليس كارير مهندس ارتبط اسمه بتصميم أنظمة التبريد. اخترع أول نظام تكييف هواء كهربائي عام 1902.',
+              },
+            ]
+          : [],
+      },
+    });
+  });
+  const plan = await makeIdea('سويلي ريلز عن منو اخترع المكيف؟', true, false, fresh());
+  assert.match(plan.sources[0][0], /كارير/);
+  assert.match(fullText(plan), /1902/);
+  assert.doesNotMatch(fullText(plan), /المجهر|تابع وتد/);
+});
+
+test('مطابقة فقرة كاملة عن العمر بدل استعمال مقطع من كلمة المستعمرون', async (t) => {
+  const intro = 'أدخل المستعمرون هذه الأشجار إلى المنطقة في القرن الثامن عشر.';
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const qs = new URL(url).searchParams;
+    const extract = qs.has('pageids')
+      ? intro + '\n== عمر شجرة الزيتون ==\nشجرة الزيتون تعيش لعدة قرون في ظروف مناسبة.'
+      : intro;
+    return Response.json({ query: { pages: [{ title: 'زيتون', pageid: 112, extract }] } });
+  });
+  const plan = await makeIdea('عمر أشجار الزيتون', true, false, fresh());
+  assert.match(plan.scenes[1].line, /تعيش/);
+  assert.doesNotMatch(plan.scenes[1].line, /المستعمرون/);
+});
+test('ما نصدّر تلقائياً جواباً مكرراً أو كله أسئلة', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({
+      basis: 'creative',
+      scenes: [{ line: 'شنو الفكرة؟' }, { line: 'شنو رأيكم؟' }],
+      sources: [],
+    }),
+  );
+  const p = await makeIdea('قصة عن قطة', true, true, fresh());
+  assert.equal(p.review, true);
+});
+
+test('يرجّح آلية العمل على نص جانبي عن الشحن', async (t) => {
+  const extract =
+    'عندما توصل بطارية بحمل خارجي فإن تفاعل الأكسدة والاختزال يحول الطاقة الكيميائية إلى كهربائية. يمكن شحن البطاريات الثانوية عن طريق التيار العكسي.';
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ query: { pages: [{ title: 'بطارية', pageid: 101, extract }] } }),
+  );
+  const plan = await makeIdea('شلون تعمل البطاريات؟', true, false, fresh());
+  assert.match(fullText(plan), /تفاعل الأكسدة/);
+  assert.doesNotMatch(fullText(plan), /التيار العكسي/);
 });

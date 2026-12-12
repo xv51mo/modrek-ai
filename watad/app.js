@@ -1,8 +1,8 @@
 import { score } from './score.js?v=4';
 import { prepareEdit, editTiming, clipSize, renderEdit, bindEditor } from './editor.js?v=4';
 import { montage } from './cut.js?v=4';
-import { loadModel, ready, unload } from './local-chat.js?v=5';
-import { exactScript, fullText, makeIdea, chat, hasSecret } from './desk.js?v=5';
+import { loadModel, ready, unload } from './local-chat.js?v=6';
+import { exactScript, fullText, makeIdea, chat, hasSecret } from './desk.js?v=6';
 import { prepare, overlay } from './motion.js?v=4';
 import { produce, timing, soundtrack, wave } from './export.js?v=4';
 import { readClip, matchCuts } from './reference.js?v=4';
@@ -14,7 +14,7 @@ const settings = {
   voice: 'silent',
   logo: './watad/mark.svg',
 };
-let active, plan, toastTimer, file, resetLogo;
+let active, plan, toastTimer, file, resetLogo, pendingIdea;
 try {
   const saved = JSON.parse(localStorage.getItem('watad-preferences') || '{}');
   settings.deviceDraft = saved.deviceDraft === true;
@@ -94,6 +94,7 @@ function setMode(next) {
   $('discussion').hidden = mode !== 'chat';
   $('clipTools').hidden = mode !== 'clip';
   $('resultSection').hidden = !plan || planMode !== mode;
+  refreshIdea();
   if (!cloud) $('privateLink').hash = mode;
   report();
   closeEditor();
@@ -101,6 +102,68 @@ function setMode(next) {
   ideas(false);
   clipChoice();
 }
+function refreshIdea() {
+  const idea = mode === 'idea';
+  $('privateIdea').hidden = cloud || !idea || !input.value.trim();
+  $('ideaReview').hidden = !idea || !pendingIdea || pendingIdea.prompt !== input.value.trim();
+  if (!$('ideaReview').hidden) $('resultSection').hidden = true;
+}
+function closeReview() {
+  pendingIdea?.value.pages?.forEach((p) => p?.image?.close());
+  pendingIdea = undefined;
+  $('ideaReview').hidden = true;
+  $('reviewBody').value = '';
+  $('reviewLinks').replaceChildren();
+}
+function offerReview(next, prompt) {
+  pendingIdea = { value: next, prompt };
+  const original = next.basis === 'brief';
+  $('reviewHeading').textContent = original ? 'نصّك الأصلي' : 'راجع السكربت';
+  $('reviewLabel').textContent = original ? 'عدّل النص اللي تريد يظهر بالفيديو' : 'السكربت';
+  $('reviewBody').value = original ? prompt : fullText(next);
+  $('reviewNote').textContent =
+    next.warning +
+    (original && !cloud
+      ? ' للكتابة بالذكاء الاصطناعي، اختار «انقل فكرتي لـ Gemini الخاص» بحساب المالك.'
+      : '');
+  $('acceptReview').textContent = original ? 'حرّك هذا النص فقط' : 'إنتاج الفيديو';
+  $('reviewEvidence').hidden = !next.sources.length;
+  $('reviewEvidence').open = false;
+  references($('reviewLinks'), next.sources, next.report, !!next.found);
+  refreshIdea();
+  $('ideaReview').scrollIntoView({ block: 'nearest' });
+}
+$('hideReview').onclick = () => {
+  closeReview();
+  input.focus();
+};
+$('rewriteIdea').onclick = () => run();
+$('ideaReview').onsubmit = (e) => {
+  e.preventDefault();
+  if (active || !pendingIdea || pendingIdea.prompt !== input.value.trim()) return;
+  const body = $('reviewBody').value;
+  if (!body.trim() || hasSecret(body))
+    return report(!body.trim() ? 'اكتب النص أولاً' : 'احذف أي مفتاح خاص من النص.');
+  const next = pendingIdea.value;
+  const revised = body !== fullText(next) || next.basis === 'brief';
+  pendingIdea = undefined;
+  closeReview();
+  if (revised) {
+    next.pages.forEach((p) => p?.image?.close());
+    run({ ...exactScript(body), caption: '' });
+  } else run({ ...next, review: false });
+};
+input.addEventListener('input', refreshIdea);
+// Explicit transfer only. A URL fragment is not sent with the initial HTTP
+// request. The owner reviews the imported text before making any model call.
+$('privateIdea').onclick = () => {
+  const value = input.value.trim();
+  if (!value || active || cloud || mode !== 'idea') return;
+  if (hasSecret(value)) return report('احذف أي مفتاح خاص من النص.');
+  const link = new URL($('privateLink').href);
+  link.hash = 'idea=' + encodeURIComponent(value);
+  location.assign(link.href);
+};
 function working(flag) {
   for (const b of [
     ...buttons,
@@ -109,6 +172,9 @@ function working(flag) {
       'generateBtn',
       'openSettingsBtn',
       'reproduceBtn',
+      'acceptReview',
+      'rewriteIdea',
+      'privateIdea',
       'editCuts',
       'cutSave',
       'extras',
@@ -351,6 +417,7 @@ async function run(existing) {
   }
   if (hasSecret(existing ? fullText(existing) : text)) return report('احذف أي مفتاح خاص من النص.');
   if (mode === 'clip' && !clip) return report('اختار فيديو من جهازك أولاً.');
+  if (mode === 'idea' && !existing) closeReview();
   active = new AbortController();
   const { signal } = active;
   const onClip = mode === 'clip' && $('clipMode').value === 'overlay';
@@ -395,6 +462,8 @@ async function run(existing) {
         }
       } else next = exactScript(text);
     }
+    signal.throwIfAborted();
+    if (mode === 'idea' && !existing && next.review) return offerReview(next, text.trim());
     if (mode === 'clip') {
       source = await readClip(clip, signal);
       if (edit) {
@@ -541,6 +610,20 @@ if (cloud) {
 }
 refreshChat();
 setMode(buttons.some((b) => b.dataset.mode === location.hash.slice(1)) ? location.hash.slice(1) : 'idea');
+if (cloud && location.hash.startsWith('#idea=')) {
+  const raw = location.hash.slice(6);
+  window.history.replaceState(null, '', location.pathname + '#idea');
+  try {
+    const text = decodeURIComponent(raw);
+    if (text && !hasSecret(text)) {
+      input.value = text;
+      refreshIdea();
+      toast('وصلت فكرتك. راجعها واضغط إنشاء.');
+    }
+  } catch {
+    report('تعذّر نقل النص. الصق فكرتك هنا.');
+  }
+}
 function ideas(show) {
   $('ideas').hidden = !show;
   $('extras').setAttribute('aria-expanded', String(show));
@@ -549,6 +632,7 @@ $('extras').onclick = () => ideas($('ideas').hidden);
 for (const el of document.querySelectorAll('#ideas button'))
   el.onclick = () => {
     $('promptInput').value = el.textContent;
+    refreshIdea();
     ideas(false);
     $('promptInput').focus();
   };

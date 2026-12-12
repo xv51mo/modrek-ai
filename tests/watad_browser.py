@@ -133,17 +133,27 @@ with sync_playwright() as driver, tempfile.TemporaryDirectory() as temp:
     page.route("https://ar.wikipedia.org/**", lambda route: route.abort())
     page.fill("#promptInput", "مشتلنا بالبصرة")
     page.click("#generateBtn")
+    page.wait_for_selector("#ideaReview:visible")
+    assert page.input_value("#reviewBody") == "مشتلنا بالبصرة"
+    assert not page.is_visible("#downloadVideoBtn")
+    assert not page.is_visible("#reviewEvidence")
+    assert page.is_visible("#privateIdea")
+    page.click("#acceptReview")
     verify(page, Path(temp) / "idea-without-search.mp4")
-    assert "بلا توثيق" in page.inner_text("#audioNotice")
-    assert not page.is_visible("#sourceBtn")
     page.click("#toggleEditScriptBtn")
-    assert "مشتلنا بالبصرة" in page.input_value("#editVoiceInput")
+    assert page.input_value("#editVoiceInput") == "مشتلنا بالبصرة"
     page.click("#toggleEditScriptBtn")
     page.fill("#promptInput", "سويلي إعلان لمشروع ورد بالبصرة")
     page.click("#generateBtn")
+    page.wait_for_selector("#ideaReview:visible")
+    assert page.input_value("#reviewBody") == "سويلي إعلان لمشروع ورد بالبصرة"
+    assert not page.is_visible("#resultSection")
+    ad = "ورد البصرة. شنو لون الورد اللي تحب تهديه اليوم؟"
+    page.fill("#reviewBody", ad)
+    page.click("#acceptReview")
     verify(page, Path(temp) / "creative.mp4")
     page.click("#toggleEditScriptBtn")
-    assert "مشروع ورد بالبصرة" in page.input_value("#editVoiceInput")
+    assert page.input_value("#editVoiceInput") == ad
     page.click("#toggleEditScriptBtn")
     page.click("[data-mode=chat]")
     page.fill("#promptInput", "هلو")
