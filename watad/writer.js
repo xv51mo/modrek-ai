@@ -480,6 +480,7 @@ export async function polish(plan, model, signal) {
   const stop = new AbortController();
   const cancel = () => stop.abort();
   try {
+    if ((await model.availability()) !== 'available') return plan;
     if ((await model.availability(options)) !== 'available') return plan;
     signal.throwIfAborted();
     signal.addEventListener('abort', cancel, { once: true });

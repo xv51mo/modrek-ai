@@ -1,5 +1,6 @@
 """Mobile smoke test for the static Pages build. No external AI or credentials."""
 
+import itertools
 import json
 import os
 import subprocess
@@ -31,6 +32,27 @@ def verify(page, file, audio=False):
     video = next(s for s in streams if s["codec_type"] == "video")
     assert (video["width"], video["height"]) == (1080, 1920)
     assert any(s["codec_type"] == "audio" for s in streams) == audio
+    if audio:
+        raw = subprocess.check_output(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "packet=pts",
+                "-of",
+                "json",
+                file,
+            ]
+        )
+        stamps = [int(packet["pts"]) for packet in json.loads(raw)["packets"]]
+        assert stamps and all(y > x for x, y in itertools.pairwise(stamps)), (
+            "Repeated audio timestamp"
+        )
+        sound = next(s for s in streams if s["codec_type"] == "audio")
+        assert abs(float(sound["duration"]) - float(video["duration"])) < 0.08
     assert page.evaluate("document.body.scrollWidth<=innerWidth")
     subprocess.run(
         ["ffmpeg", "-v", "error", "-xerror", "-i", file, "-f", "null", "-"], check=True
@@ -73,11 +95,29 @@ with sync_playwright() as driver, tempfile.TemporaryDirectory() as temp:
     page.click("#generateBtn")
     verify(page, Path(temp) / "draft.mp4")
     assert "دجلة" in page.inner_text("#voiceScriptPreview")
+    tone = Path(temp) / "tone.wav"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=320:duration=11.5",
+            tone,
+        ],
+        check=True,
+    )
+    page.click("#openSettingsBtn")
+    page.select_option("#voice", "file")
+    page.set_input_files("#audioFile", tone)
+    page.click("#saveSettingsBtn")
     page.click("#toggleEditScriptBtn")
     page.fill("#editHookInput", "العنوان الجديد")
     page.fill("#editVoiceInput", "مدينة بغداد\nالشمس عند الغروب")
     page.click("#reproduceBtn")
-    verify(page, Path(temp) / "edit.mp4")
+    verify(page, Path(temp) / "edit.mp4", audio=True)
     assert "العنوان الجديد" in page.inner_text("#resultTitle")
     assert "الغروب" in page.inner_text("#voiceScriptPreview")
     assert not errors, errors

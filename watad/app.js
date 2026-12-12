@@ -1,6 +1,6 @@
-import { intent, research, draft, revise, polish } from './writer.js';
+import { intent, research, draft, revise, polish } from './writer.js?v=2';
 import { prepare } from './motion.js';
-import { produce, timing, soundtrack, wave } from './export.js';
+import { produce, timing, soundtrack, wave } from './export.js?v=2';
 const $ = (id) => document.getElementById(id);
 const settings = { online: true, look: 'auto', voice: 'silent', logo: './watad/mark.svg' };
 let active, plan, toastTimer, file, resetLogo;
@@ -191,8 +191,8 @@ async function run(existing) {
     link.textContent = 'تحميل الفيديو · ' + ext.toUpperCase();
     link.download = 'watad.' + ext;
     const player = $('videoPlayer');
-    draw(Math.min(.9, cuts[1] * .5));
-    player.poster = document.getElementById("renderCanvas").toDataURL('image/jpeg', .85);
+    draw(Math.min(0.9, cuts[1] * 0.5));
+    player.poster = document.getElementById('renderCanvas').toDataURL('image/jpeg', 0.85);
     player.src = link.href;
     player.hidden = false;
     $('renderCanvas').hidden = true;

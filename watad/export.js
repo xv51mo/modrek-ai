@@ -137,7 +137,13 @@ async function encodeAudio(buffer, settings, muxer, signal) {
       } finally {
         sample.close();
       }
-      if (encoder.encodeQueueSize > 4) await encoder.flush();
+      // A mid-stream flush adds padding at each boundary, duplicating the next Opus timestamp.
+      const start = performance.now();
+      while (encoder.encodeQueueSize > 4) {
+        signal.throwIfAborted();
+        if (error || performance.now() - start > 8000) throw error || Error('audio encoder timeout');
+        await new Promise((resolve) => setTimeout(resolve, 8));
+      }
       if (error) throw error;
     }
     await encoder.flush();
