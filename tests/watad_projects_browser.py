@@ -369,6 +369,39 @@ def conflicting_tabs(browser, temp):
     print("Conflicting tab preserves newer storage and can download its own work: OK", flush=True)
 
 
+def read_only_peer(browser):
+    context, page, remote, errors = open_page(browser)
+    page.click("[data-mode=script]")
+    original = "مسودة يراجعها تبويب ثاني بدون تعديل"
+    page.fill("#promptInput", original)
+    saved(page, "doc.inputs.script === arg", original)
+    before = page.evaluate("key => localStorage.getItem(key)", DRAFT_KEY)
+    peer = context.new_page()
+    peer.on("pageerror", lambda error: errors.append(str(error)))
+    peer.goto(URL, wait_until="networkidle")
+    expect(peer.locator("#openProjectBtn")).to_be_enabled()
+    expect(peer.locator("#promptInput")).to_have_value(original)
+    # Merely viewing Chat and returning to the same project is still read-only.
+    peer.click("[data-mode=chat]")
+    peer.click("[data-mode=script]")
+    peer.evaluate("window.dispatchEvent(new PageTransitionEvent('pagehide'))")
+    assert page.evaluate("key => localStorage.getItem(key)", DRAFT_KEY) == before
+    peer.reload(wait_until="networkidle")
+    expect(peer.locator("#openProjectBtn")).to_be_enabled()
+    assert page.evaluate("key => localStorage.getItem(key)", DRAFT_KEY) == before
+    check_clean(peer, remote, errors)
+    peer.close()
+    assert page.evaluate("key => localStorage.getItem(key)", DRAFT_KEY) == before
+    # No artificial storage write may lock the tab where editing continues.
+    revised = "تكملة فعلية من التبويب الأصلي"
+    page.fill("#promptInput", revised)
+    saved(page, "doc.inputs.script === arg", revised)
+    expect(page.locator("#projectStatus")).not_to_have_attribute("data-state", "error")
+    check_clean(page, remote, errors)
+    context.close()
+    print("Read-only peer reload/close keeps storage unchanged and editing unlocked: OK", flush=True)
+
+
 with sync_playwright() as driver, tempfile.TemporaryDirectory() as directory:
     system_chromium = Path("/usr/lib/chromium/chromium")
     executable = os.getenv("CHROMIUM_PATH") or (
@@ -387,5 +420,6 @@ with sync_playwright() as driver, tempfile.TemporaryDirectory() as directory:
     unavailable_storage(browser, temp)
     unreadable_saved_project(browser)
     conflicting_tabs(browser, temp)
+    read_only_peer(browser)
     browser.close()
     print("WATAD project browser journeys passed", flush=True)

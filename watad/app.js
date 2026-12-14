@@ -91,6 +91,7 @@ function stage(message) {
 }
 function setMode(next, remember = true) {
   if (active) return;
+  const previousProjectMode = lastProjectMode;
   if (remember) savedInputs[mode] = input.value;
   mode = next;
   if (mode !== 'chat') lastProjectMode = mode;
@@ -118,7 +119,7 @@ function setMode(next, remember = true) {
   panel(false);
   ideas(false);
   clipChoice();
-  projectControls?.changed();
+  if (mode !== 'chat' && mode !== previousProjectMode) projectControls?.changed();
 }
 function refreshIdea() {
   const idea = mode === 'idea';
@@ -360,6 +361,7 @@ function message(role, text, sources = [], topic = '', warning = '') {
     use.onclick = () => {
       savedInputs.script = text;
       setMode('script');
+      projectControls?.changed();
       input.focus();
     };
     const copy = document.createElement('button');
@@ -581,6 +583,7 @@ async function run(existing) {
     plan = next;
     planMode = mode;
     cutDraft = scriptDraft = null;
+    projectControls?.changed();
     projectControls?.flush();
     showDraft(plan, sound, notice);
     exporting = true;

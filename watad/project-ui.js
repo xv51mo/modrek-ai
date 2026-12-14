@@ -23,6 +23,7 @@ export function bindProjects({ capture, restore, reset, busy, report, toast }) {
   let timer,
     enabled = false,
     loading = false,
+    dirty = false,
     conflict = false,
     recoveryError = '',
     lastStored = null;
@@ -49,7 +50,7 @@ export function bindProjects({ capture, restore, reset, busy, report, toast }) {
   }
   function flush() {
     clearTimeout(timer);
-    if (!enabled || loading) return;
+    if (!enabled || loading || !dirty) return;
     lock();
     // An older app must never erase a newer or damaged stored project merely
     // because its empty page is being closed. Explicit import/reset can replace it.
@@ -66,10 +67,12 @@ export function bindProjects({ capture, restore, reset, busy, report, toast }) {
       return;
     }
     lastStored = currentRaw();
+    dirty = false;
     status(hasWork(state) ? 'المسودة محفوظة على هذا الجهاز.' : 'المسودة تُحفظ تلقائياً على هذا الجهاز.');
   }
   function changed() {
     if (!enabled || loading) return;
+    dirty = true;
     lock();
     clearTimeout(timer);
     if (recoveryError) return status(recoveryError, true);
@@ -140,6 +143,7 @@ export function bindProjects({ capture, restore, reset, busy, report, toast }) {
       recoveryError = '';
       lastStored = currentRaw();
       loading = false;
+      dirty = true;
       flush();
       toast('انفتح المشروع. راجعه وأعد اختيار ملفاته قبل التصدير.');
     } catch (error) {
@@ -172,6 +176,7 @@ export function bindProjects({ capture, restore, reset, busy, report, toast }) {
     try {
       await reset();
       lastStored = null;
+      dirty = false;
       recoveryError = '';
       $('newProjectModal').close();
       status('مشروع جديد. المسودة تُحفظ تلقائياً على هذا الجهاز.');
