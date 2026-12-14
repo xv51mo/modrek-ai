@@ -1,0 +1,85 @@
+name: WATAD studio checks
+
+on:
+  push:
+    branches: [main, 'codex/**']
+    paths:
+      - 'index.html'
+      - 'watad/**'
+      - 'reel/player.js'
+      - 'tests/watad*'
+      - 'tests/projects.test.mjs'
+      - 'watad.test.mjs'
+      - 'package.json'
+      - '.github/workflows/watad-studio-check.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'index.html'
+      - 'watad/**'
+      - 'reel/player.js'
+      - 'tests/watad*'
+      - 'tests/projects.test.mjs'
+      - 'watad.test.mjs'
+      - 'package.json'
+      - '.github/workflows/watad-studio-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: watad-studio-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  studio:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      WATAD_URL: http://127.0.0.1:3153/
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run unit and server tests
+        run: npm test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install browser and media test dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          python -m pip install --disable-pip-version-check playwright==1.62.0
+          python -m playwright install --with-deps chromium
+      - name: Start the local static studio
+        run: |
+          nohup python -u -m http.server 3153 --bind 127.0.0.1 > "$RUNNER_TEMP/watad-http.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/watad-http.pid"
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --max-time 2 "$WATAD_URL" > /dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/watad-http.log"
+          exit 1
+      - name: Verify mobile video and audio exports
+        run: python tests/watad_browser.py
+      - name: Verify project recovery and portable files
+        run: python tests/watad_projects_browser.py
+      - name: Print static server diagnostics
+        if: failure()
+        run: |
+          if test -f "$RUNNER_TEMP/watad-http.log"; then
+            cat "$RUNNER_TEMP/watad-http.log"
+          fi
+      - name: Stop the static server
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/watad-http.pid"; then
+            kill "$(cat "$RUNNER_TEMP/watad-http.pid")" || true
+          fi

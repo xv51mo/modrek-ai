@@ -67,8 +67,14 @@ def verify(page, file, audio=False, dimensions=(1080, 1920)):
 
 
 with sync_playwright() as driver, tempfile.TemporaryDirectory() as temp:
+    system_chromium = Path("/usr/lib/chromium/chromium")
+    executable = os.getenv("CHROMIUM_PATH") or (
+        str(system_chromium)
+        if system_chromium.is_file()
+        else driver.chromium.executable_path
+    )
     browser = driver.chromium.launch(
-        executable_path="/usr/bin/chromium",
+        executable_path=executable,
         args=["--no-sandbox", "--disable-dev-shm-usage"],
     )
     page = browser.new_page(
