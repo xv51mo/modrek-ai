@@ -12,8 +12,8 @@
     <title>وَتَد تِك | WATAD TECH</title>
     <link rel="icon" href="./watad/mark.svg" />
     <link rel="preload" href="./watad/fonts/kufi.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="stylesheet" href="./watad/style.css?v=6" />
-    <script type="module" src="./watad/app.js?v=6"></script>
+    <link rel="stylesheet" href="./watad/style.css?v=7" />
+    <script type="module" src="./watad/app.js?v=7"></script>
   </head>
   <body>
     <header>
@@ -67,6 +67,16 @@
           >محادثة
         </button>
       </nav>
+      <section class="projectBar" aria-label="حفظ المشروع واسترجاعه">
+        <div class="actions">
+          <button type="button" id="saveProjectBtn">حفظ المشروع</button>
+          <button type="button" id="openProjectBtn">فتح مشروع</button>
+          <button type="button" id="newProjectBtn" class="quiet">مشروع جديد</button>
+        </div>
+        <p class="note" id="projectStatus" role="status">المسودة تُحفظ تلقائياً على هذا الجهاز.</p>
+        <input type="file" id="projectFile" accept=".watad.json,.json,application/json" hidden />
+        <p class="note" id="projectMedia" hidden></p>
+      </section>
       <section id="discussion" hidden>
         <div class="bar">
           <span class="note" id="chatStatus"></span><button class="quiet" id="newChat">محادثة جديدة</button>
@@ -293,6 +303,14 @@
         </div>
         <p class="warning" id="settingError" role="alert"></p>
       </form>
+    </dialog>
+    <dialog id="newProjectModal" class="shell" aria-labelledby="newProjectTitle">
+      <h2 id="newProjectTitle">تبدأ مشروع جديد؟</h2>
+      <p>راح تنمسح المسودة الحالية من هذا الجهاز. احفظ ملف المشروع أولاً إذا تريد ترجع له.</p>
+      <div class="actions">
+        <button type="button" id="cancelNewProject">أبقى بالمشروع</button>
+        <button type="button" id="confirmNewProject" class="primary">ابدأ مشروع جديد</button>
+      </div>
     </dialog>
     <div id="toast" role="status" hidden></div>
   </body>

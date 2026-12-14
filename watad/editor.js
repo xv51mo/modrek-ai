@@ -109,7 +109,7 @@ export async function renderEdit({
 }
 
 const $ = (id) => document.getElementById(id);
-export function bindEditor(getPlan, rerun) {
+export function bindEditor(getPlan, rerun, onChange = () => {}) {
   const form = $('cutPanel'),
     view = $('cutFrame'),
     cursor = $('cutCursor'),
@@ -159,11 +159,12 @@ export function bindEditor(getPlan, rerun) {
   }
   $('editCuts').onclick = async () => {
     if (!form.hidden) return close();
+    const saved = getPlan();
+    if (!saved?.anchors || video.readyState < 2) return;
     $('videoPlayer').pause();
     video.pause();
     $('editScriptPanel').hidden = true;
     $('toggleEditScriptBtn').setAttribute('aria-expanded', 'false');
-    const saved = getPlan();
     list = saved.scenes.map((s) => ({ ...s }));
     plan = { ...saved, scenes: list, anchors: [...saved.anchors] };
     clipSize(view, video);
@@ -186,6 +187,7 @@ export function bindEditor(getPlan, rerun) {
   $('cutStart').onchange = () => {
     if (!$('cutStart').checkValidity() || !index) return;
     plan.anchors[index] = +$('cutStart').value;
+    onChange(plan);
     select(index);
   };
   for (const id of ['cutLine', 'cutPlace', 'cutEffect'])
@@ -195,6 +197,7 @@ export function bindEditor(getPlan, rerun) {
         position: $('cutPlace').value,
         effect: $('cutEffect').value,
       });
+      onChange(plan);
       refresh();
     };
   form.onsubmit = (e) => {

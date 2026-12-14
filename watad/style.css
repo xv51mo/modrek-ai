@@ -181,6 +181,36 @@ h1 span {
 #composer:focus-within {
   border-color: #20c99799;
 }
+.projectBar {
+  width: 100%;
+  margin: -2px 0 16px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
+}
+.projectBar .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin: 0;
+}
+.projectBar button {
+  padding: 8px 11px;
+}
+.projectBar p {
+  margin: 8px 2px 0;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+#projectStatus[data-state='error'] {
+  color: #f4c07c;
+}
+#projectMedia {
+  border-inline-start: 2px solid var(--green);
+  padding-inline-start: 10px;
+}
+#newProjectModal {
+  max-width: min(92vw, 480px);
+}
 textarea,
 input:not([type='checkbox']),
 select {

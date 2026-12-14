@@ -1,5 +1,6 @@
 import { score } from './score.js?v=4';
-import { prepareEdit, editTiming, clipSize, renderEdit, bindEditor } from './editor.js?v=4';
+import { prepareEdit, editTiming, clipSize, renderEdit, bindEditor } from './editor.js?v=5';
+import { bindProjects } from './project-ui.js?v=1';
 import { montage } from './cut.js?v=4';
 import { loadModel, ready, unload } from './local-chat.js?v=6';
 import { exactScript, fullText, makeIdea, chat, hasSecret } from './desk.js?v=6';
@@ -14,7 +15,14 @@ const settings = {
   voice: 'silent',
   logo: './watad/mark.svg',
 };
-let active, plan, toastTimer, file, resetLogo, pendingIdea;
+let active, plan, toastTimer, file, resetLogo, pendingIdea, projectControls;
+let cutDraft = null,
+  scriptDraft = null,
+  lastProjectMode = 'idea',
+  restoredMedia = { clip: null, audio: null },
+  restoredReferenceImages = 0,
+  restoredCustomLogo = false,
+  restoringProject = false;
 try {
   const saved = JSON.parse(localStorage.getItem('watad-preferences') || '{}');
   settings.deviceDraft = saved.deviceDraft === true;
@@ -53,7 +61,15 @@ let mode = 'idea',
   history = [],
   savedInputs = {},
   clip;
-const closeEditor = bindEditor(() => plan, run);
+const closeEditor = bindEditor(
+  () => cutDraft || plan,
+  run,
+  (draft) => {
+    cutDraft = draft;
+    scriptDraft = null;
+    projectControls?.changed();
+  },
+);
 const config = {
   idea: ['شنو نصنع اليوم', 'اكتب موضوع، سؤال، قصة أو إعلان حتى لو بكلمتين…', 'إنشاء فيديو من فكرة', ''],
   script: [
@@ -73,10 +89,12 @@ const config = {
 function stage(message) {
   $('stageDetail').textContent = message;
 }
-function setMode(next) {
+function setMode(next, remember = true) {
   if (active) return;
-  savedInputs[mode] = input.value;
+  const previousProjectMode = lastProjectMode;
+  if (remember) savedInputs[mode] = input.value;
   mode = next;
+  if (mode !== 'chat') lastProjectMode = mode;
   player.pause();
   $('original').pause();
   document.body.dataset.view = mode;
@@ -101,6 +119,7 @@ function setMode(next) {
   panel(false);
   ideas(false);
   clipChoice();
+  if (mode !== 'chat' && mode !== previousProjectMode) projectControls?.changed();
 }
 function refreshIdea() {
   const idea = mode === 'idea';
@@ -114,6 +133,7 @@ function closeReview() {
   $('ideaReview').hidden = true;
   $('reviewBody').value = '';
   $('reviewLinks').replaceChildren();
+  projectControls?.changed();
 }
 function offerReview(next, prompt) {
   pendingIdea = { value: next, prompt };
@@ -131,6 +151,7 @@ function offerReview(next, prompt) {
   $('reviewEvidence').open = false;
   references($('reviewLinks'), next.sources, next.report, !!next.found);
   refreshIdea();
+  projectControls?.changed();
   $('ideaReview').scrollIntoView({ block: 'nearest' });
 }
 $('hideReview').onclick = () => {
@@ -153,7 +174,11 @@ $('ideaReview').onsubmit = (e) => {
     run({ ...exactScript(body), caption: '' });
   } else run({ ...next, review: false });
 };
-input.addEventListener('input', refreshIdea);
+input.addEventListener('input', () => {
+  refreshIdea();
+  if (mode !== 'chat') projectControls?.changed();
+});
+$('reviewBody').addEventListener('input', () => projectControls?.changed());
 // Explicit transfer only. A URL fragment is not sent with the initial HTTP
 // request. The owner reviews the imported text before making any model call.
 $('privateIdea').onclick = () => {
@@ -187,6 +212,8 @@ function working(flag) {
   input.readOnly = flag;
   $('pipelineWrap').hidden = !flag;
   $('composer').setAttribute('aria-busy', String(flag));
+  if (!flag && planMode === 'clip' && !clip) $('editCuts').disabled = true;
+  projectControls?.lock();
 }
 function clipChoice() {
   if (mode !== 'clip') return;
@@ -200,18 +227,34 @@ function clipChoice() {
       : 'نحتفظ باللقطات والتوقيت. قد تبقى كتابة الأصل.'
     : 'النص ينضاف فوق اللقطات، بدون قصّ الصورة';
 }
-$('musicClip').onchange = clipChoice;
+$('musicClip').onchange = () => {
+  clipChoice();
+  projectControls?.changed();
+};
+for (const id of ['muteClip', 'clipLogo'])
+  $(id).addEventListener('change', () => projectControls?.changed());
 $('clipMode').onchange = () => {
   closeEditor();
   clipChoice();
   if (planMode === 'clip') {
+    plan?.pages.forEach((p) => p?.image?.close());
+    plan = cutDraft = scriptDraft = null;
     planMode = null;
     $('resultSection').hidden = true;
   }
+  projectControls?.changed();
 };
 $('clipFile').onchange = () => {
+  const selected = $('clipFile').files[0];
+  if (!selected) return;
+  const reattaching = !!restoredMedia.clip && planMode === 'clip';
+  if (reattaching && !sameMedia(selected, restoredMedia.clip)) {
+    $('clipFile').value = '';
+    return report('هذا فيديو مختلف عن ملف المشروع. اختار «' + restoredMedia.clip.name + '» أو ابدأ مشروع جديد.');
+  }
   closeEditor();
-  clip = $('clipFile').files[0];
+  clip = selected;
+  restoredMedia.clip = null;
   const video = $('original');
   video.pause();
   video.removeAttribute('src');
@@ -222,11 +265,16 @@ $('clipFile').onchange = () => {
     $('duplicate').download = clip.name;
   }
   video.load();
-  if (planMode === 'clip') {
+  if (planMode === 'clip' && !reattaching) {
+    plan?.pages.forEach((p) => p?.image?.close());
+    plan = cutDraft = scriptDraft = null;
     planMode = null;
     $('resultSection').hidden = true;
   }
   report();
+  refreshMedia();
+  projectControls?.changed();
+  if (reattaching) video.addEventListener('loadeddata', previewRestoredClip, { once: true });
 };
 function references(node, list, report = '', wiki = false) {
   node.replaceChildren();
@@ -254,12 +302,14 @@ function panel(open) {
   $('toggleEditScriptBtn').setAttribute('aria-expanded', String(open));
   if (!open) return;
   $('editHookInput').parentElement.hidden = !!plan.literal;
-  $('editHookInput').value = plan.headline;
-  $('editVoiceInput').value = fullText(plan);
-  $('caption').value = plan.caption;
+  const draft = cutDraft || plan;
+  $('editHookInput').value = scriptDraft?.headline ?? draft.headline;
+  $('editVoiceInput').value = scriptDraft?.script ?? fullText(draft);
+  $('caption').value = scriptDraft?.caption ?? draft.caption;
   $('editScriptPanel').scrollIntoView({ block: 'nearest' });
 }
 function showDraft(next, sound, notice) {
+  canvas.parentElement.hidden = false;
   player.removeAttribute('src');
   player.load();
   player.hidden = true;
@@ -268,7 +318,7 @@ function showDraft(next, sound, notice) {
   changeFile('downloadAudioBtn', sound ? wave(sound.buffer) : null);
   $('retry').hidden = true;
   $('editCuts').hidden = !next.anchors;
-  $('resultSection').classList.toggle('clipResult', mode === 'clip');
+  $('resultSection').classList.toggle('clipResult', planMode === 'clip');
   $('resultSection').classList.toggle('wide', canvas.width >= canvas.height);
   $('sourceBtn').hidden = !next.sources.length;
   $('audioNotice').textContent = [next.warning, notice].filter(Boolean).join(' ');
@@ -311,6 +361,7 @@ function message(role, text, sources = [], topic = '', warning = '') {
     use.onclick = () => {
       savedInputs.script = text;
       setMode('script');
+      projectControls?.changed();
       input.focus();
     };
     const copy = document.createElement('button');
@@ -409,7 +460,7 @@ async function converse(text, signal) {
   }
 }
 async function run(existing) {
-  if (active) return;
+  if (active || restoringProject) return;
   const text = input.value;
   if (!existing && !text.trim()) {
     input.focus();
@@ -417,6 +468,8 @@ async function run(existing) {
   }
   if (hasSecret(existing ? fullText(existing) : text)) return report('احذف أي مفتاح خاص من النص.');
   if (mode === 'clip' && !clip) return report('اختار فيديو من جهازك أولاً.');
+  if (mode !== 'chat' && !(mode === 'clip' && $('clipMode').value === 'overlay') && settings.voice === 'file' && !file)
+    return report('أعد اختيار تسجيلك من الإعدادات، أو اختار التصدير بدون صوت.');
   if (mode === 'idea' && !existing) closeReview();
   active = new AbortController();
   const { signal } = active;
@@ -529,6 +582,9 @@ async function run(existing) {
     if (plan?.pages !== next.pages) plan?.pages.forEach((p) => p?.image?.close());
     plan = next;
     planMode = mode;
+    cutDraft = scriptDraft = null;
+    projectControls?.changed();
+    projectControls?.flush();
     showDraft(plan, sound, notice);
     exporting = true;
     stage('أصدّر الموشن…');
@@ -570,13 +626,19 @@ async function run(existing) {
     working(false);
     source?.close();
     ctx?.close().catch(() => {});
+    projectControls?.flush();
   }
 }
-$('editScriptPanel').onsubmit = (e) => {
-  e.preventDefault();
-  if (!$('editVoiceInput').value.trim()) return toast('اكتب السكربت أولاً');
-  const revised = exactScript($('editVoiceInput').value);
-  const headline = plan.literal ? revised.headline : $('editHookInput').value.trim() || revised.headline;
+function reproduceScript() {
+  if (!plan) return;
+  const edit = scriptDraft || {
+    headline: $('editHookInput').value,
+    script: $('editVoiceInput').value,
+    caption: $('caption').value,
+  };
+  if (!edit.script.trim()) return toast('اكتب السكربت أولاً');
+  const revised = exactScript(edit.script);
+  const headline = plan.literal ? revised.headline : edit.headline.trim() || revised.headline;
   if (!plan.literal) revised.scenes[0].title = headline;
   run({
     ...plan,
@@ -584,9 +646,22 @@ $('editScriptPanel').onsubmit = (e) => {
     scenes: revised.scenes,
     headline,
     edited: true,
-    caption: $('caption').value.trim(),
+    caption: edit.caption.trim(),
   });
+}
+$('editScriptPanel').onsubmit = (e) => {
+  e.preventDefault();
+  reproduceScript();
 };
+for (const id of ['editHookInput', 'editVoiceInput', 'caption'])
+  $(id).addEventListener('input', () => {
+    scriptDraft = {
+      headline: $('editHookInput').value,
+      script: $('editVoiceInput').value,
+      caption: $('caption').value,
+    };
+    projectControls?.changed();
+  });
 $('sourceBtn').onclick = () => $('citations').showModal();
 $('copyCaptionBtn').onclick = () =>
   copyText(
@@ -609,21 +684,8 @@ if (cloud) {
   document.querySelector('#settings a').href = 'https://xv51mo.github.io/modrek-ai/modrek.html';
 }
 refreshChat();
-setMode(buttons.some((b) => b.dataset.mode === location.hash.slice(1)) ? location.hash.slice(1) : 'idea');
-if (cloud && location.hash.startsWith('#idea=')) {
-  const raw = location.hash.slice(6);
-  window.history.replaceState(null, '', location.pathname + '#idea');
-  try {
-    const text = decodeURIComponent(raw);
-    if (text && !hasSecret(text)) {
-      input.value = text;
-      refreshIdea();
-      toast('وصلت فكرتك. راجعها واضغط إنشاء.');
-    }
-  } catch {
-    report('تعذّر نقل النص. الصق فكرتك هنا.');
-  }
-}
+const initialHash = location.hash;
+setMode('idea');
 function ideas(show) {
   $('ideas').hidden = !show;
   $('extras').setAttribute('aria-expanded', String(show));
@@ -633,6 +695,7 @@ for (const el of document.querySelectorAll('#ideas button'))
   el.onclick = () => {
     $('promptInput').value = el.textContent;
     refreshIdea();
+    projectControls?.changed();
     ideas(false);
     $('promptInput').focus();
   };
@@ -653,7 +716,7 @@ $('promptInput').onkeydown = (e) => {
     run();
   }
 };
-$('retry').onclick = () => run(plan);
+$('retry').onclick = () => scriptDraft ? reproduceScript() : run(cutDraft || plan);
 $('cancel').onclick = () => active?.abort();
 $('toggleEditScriptBtn').onclick = () => panel($('editScriptPanel').hidden);
 async function copyText(text) {
@@ -725,6 +788,8 @@ $('settings').onsubmit = async (e) => {
     }
   }
   file = audio;
+  restoredMedia.audio = null;
+  if (input || resetLogo) restoredCustomLogo = false;
   Object.assign(settings, {
     deviceDraft: $('deviceDraft').checked,
     online: $('online').checked,
@@ -735,6 +800,8 @@ $('settings').onsubmit = async (e) => {
   $('brandLogoImg').src = logo;
   $('settingsModal').close();
   clipChoice();
+  refreshMedia();
+  projectControls?.changed();
   try {
     localStorage.setItem('watad-preferences', JSON.stringify(settings));
     toast(plan ? 'تم الحفظ، أعد إنتاج الفيديو لتطبيق التغييرات' : 'تم الحفظ');
@@ -742,3 +809,199 @@ $('settings').onsubmit = async (e) => {
     toast('الإعدادات لهذه الجلسة فقط');
   }
 };
+
+function describeMedia(value) {
+  return value
+    ? { name: value.name, type: value.type, size: value.size, lastModified: value.lastModified }
+    : null;
+}
+function sameMedia(value, expected) {
+  // Copying a file to another device can change its modification timestamp.
+  return value.name === expected.name && value.size === expected.size &&
+    (!value.type || !expected.type || value.type === expected.type);
+}
+function refreshMedia() {
+  const missing = [];
+  if (restoredMedia.clip && !clip) missing.push('أعد اختيار الفيديو «' + restoredMedia.clip.name + '» من جهازك.');
+  if (settings.voice === 'file' && !file)
+    missing.push('أعد اختيار التسجيل' + (restoredMedia.audio ? ' «' + restoredMedia.audio.name + '»' : '') + ' من الإعدادات.');
+  if (restoredReferenceImages)
+    missing.push('الصور المرجعية ما تدخل بملف المشروع؛ إعادة التصدير تستخدم رسومات الموشن.');
+  if (restoredCustomLogo && !settings.logo.startsWith('data:'))
+    missing.push('أعد اختيار شعارك من الإعدادات حتى يظهر بالفيديو.');
+  $('projectMedia').textContent = missing.join(' ');
+  $('projectMedia').hidden = !missing.length;
+  if (planMode === 'clip' && plan?.anchors)
+    $('editCuts').disabled = !!active || !clip || $('original').readyState < 2;
+}
+function captureProject() {
+  const inputs = {};
+  for (const key of ['idea', 'script', 'clip']) inputs[key] = key === mode ? input.value : savedInputs[key] || '';
+  const imageCount = (value) => value?.pages?.filter((page) => page?.image).length || 0;
+  return {
+    mode: mode === 'chat' ? lastProjectMode : mode,
+    inputs,
+    planMode: plan ? planMode : null,
+    plan: cutDraft || plan || null,
+    review: pendingIdea ? { ...pendingIdea, body: $('reviewBody').value } : null,
+    scriptEdit: scriptDraft,
+    options: {
+      look: settings.look,
+      voice: settings.voice,
+      online: settings.online,
+      deviceDraft: settings.deviceDraft,
+      clipMode: $('clipMode').value,
+      muteClip: $('muteClip').checked,
+      musicClip: $('musicClip').checked,
+      clipLogo: $('clipLogo').checked,
+    },
+    media: {
+      clip: describeMedia(clip) || restoredMedia.clip,
+      audio: describeMedia(file) || restoredMedia.audio,
+      referenceImages: Math.max(restoredReferenceImages, imageCount(plan), imageCount(pendingIdea?.value)),
+      customLogo: restoredCustomLogo || settings.logo.startsWith('data:'),
+    },
+  };
+}
+function clearProject() {
+  if (mode === 'chat') savedInputs.chat = input.value;
+  closeEditor();
+  closeReview();
+  plan?.pages.forEach((page) => page?.image?.close());
+  plan = pendingIdea = undefined;
+  planMode = null;
+  cutDraft = scriptDraft = null;
+  clip = file = undefined;
+  restoredMedia = { clip: null, audio: null };
+  restoredReferenceImages = 0;
+  restoredCustomLogo = false;
+  savedInputs = { chat: savedInputs.chat || '' };
+  player.pause();
+  player.removeAttribute('src');
+  player.removeAttribute('poster');
+  player.load();
+  player.hidden = true;
+  const original = $('original');
+  original.pause();
+  original.removeAttribute('src');
+  original.load();
+  original.hidden = true;
+  for (const id of ['duplicate', 'downloadVideoBtn', 'downloadAudioBtn']) changeFile(id);
+  for (const id of ['clipFile', 'audioFile']) $(id).value = '';
+  for (const id of ['editHookInput', 'editVoiceInput', 'caption']) $(id).value = '';
+  $('resultSection').hidden = true;
+  $('retry').hidden = true;
+  $('editCuts').hidden = true;
+  $('clipMode').value = 'style';
+  for (const id of ['muteClip', 'musicClip', 'clipLogo']) $(id).checked = false;
+  report();
+}
+async function previewRestoredClip() {
+  if (!clip || !plan || planMode !== 'clip') return;
+  const original = $('original');
+  const next = cutDraft || plan;
+  try {
+    const draw = $('clipMode').value === 'style'
+      ? await montage(next, $('brandLogoImg'), $('clipLogo').checked)
+      : await overlay(next, $('brandLogoImg'), $('clipLogo').checked);
+    if (next !== (cutDraft || plan) || original.readyState < 2) return;
+    clipSize(canvas, original);
+    const g = canvas.getContext('2d', { alpha: false });
+    g.drawImage(original, 0, 0, canvas.width, canvas.height);
+    const cuts = next.anchors || matchCuts(next.scenes, { duration: original.duration, samples: [] });
+    draw(g, Math.min(0.6, cuts[1] / 2), cuts);
+    canvas.hidden = false;
+    canvas.parentElement.hidden = false;
+    $('resultSection').classList.toggle('wide', canvas.width >= canvas.height);
+  } catch {
+    // The text is still editable and can be exported after a preview failure.
+  }
+  refreshMedia();
+}
+async function restoreProject(saved) {
+  restoringProject = true;
+  working(true);
+  stage('أسترجع المشروع…');
+  try {
+    clearProject();
+    const { options } = saved;
+    Object.assign(settings, {
+      look: options.look,
+      voice: options.voice,
+      online: options.online,
+      deviceDraft: options.deviceDraft,
+    });
+    $('clipMode').value = options.clipMode;
+    for (const key of ['muteClip', 'musicClip', 'clipLogo']) $(key).checked = options[key];
+    restoredMedia = { clip: saved.media.clip, audio: saved.media.audio };
+    restoredReferenceImages = saved.media.referenceImages || 0;
+    restoredCustomLogo = saved.media.customLogo === true;
+    savedInputs = { ...savedInputs, ...saved.inputs };
+    plan = saved.plan || undefined;
+    planMode = saved.planMode;
+    scriptDraft = saved.scriptEdit;
+    setMode(saved.mode, false);
+    if (plan) {
+      canvas.width = 1080;
+      canvas.height = 1920;
+      showDraft(plan, null, 'المشروع محفوظ. أعد التصدير حتى تحصل على ملف الفيديو.');
+      $('retry').hidden = false;
+      if (planMode === 'clip') {
+        canvas.parentElement.hidden = true;
+        $('editCuts').disabled = true;
+      } else {
+        try {
+          const draw = await prepare(plan, $('brandLogoImg'), settings.look);
+          const cuts = timing(plan.scenes);
+          draw(canvas.getContext('2d', { alpha: false }), Math.min(0.8, cuts[1] / 2), cuts);
+        } catch {
+          canvas.parentElement.hidden = true;
+        }
+      }
+      $('resultSection').hidden = saved.mode !== planMode;
+      if (scriptDraft && saved.mode === planMode) panel(true);
+    }
+    if (saved.review) {
+      offerReview(saved.review.value, saved.review.prompt);
+      $('reviewBody').value = saved.review.body;
+      refreshIdea();
+    }
+    refreshMedia();
+  } finally {
+    restoringProject = false;
+    working(false);
+    refreshMedia();
+  }
+}
+projectControls = bindProjects({
+  capture: captureProject,
+  restore: restoreProject,
+  reset: () => {
+    clearProject();
+    if (settings.voice === 'file') settings.voice = 'silent';
+    setMode('idea', false);
+    refreshMedia();
+  },
+  busy: () => !!active || restoringProject,
+  report,
+  toast,
+});
+await projectControls.start();
+// Explicit links take precedence over the last open mode, without deleting the
+// recovered project. A transferred idea remains a draft until the owner runs it.
+if (buttons.some((button) => '#' + button.dataset.mode === initialHash)) setMode(initialHash.slice(1));
+if (cloud && initialHash.startsWith('#idea=')) {
+  window.history.replaceState(null, '', location.pathname + '#idea');
+  try {
+    const text = decodeURIComponent(initialHash.slice(6));
+    if (text && !hasSecret(text)) {
+      setMode('idea');
+      input.value = text;
+      refreshIdea();
+      projectControls.changed();
+      toast('وصلت فكرتك. راجعها واضغط إنشاء.');
+    }
+  } catch {
+    report('تعذّر نقل النص. الصق فكرتك هنا.');
+  }
+}
