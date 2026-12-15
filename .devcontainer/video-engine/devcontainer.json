@@ -22,6 +22,10 @@
       "description": "مفتاح Groq لكتابة السيناريو",
       "documentationUrl": "https://console.groq.com/keys"
     },
+    "GEMINI_API_KEY": {
+      "description": "مفتاح Google AI Studio لتعليق Fenrir العربي ومراجعة WATAD",
+      "documentationUrl": "https://aistudio.google.com/app/api-keys"
+    },
     "MODREK_PASSWORD": {
       "description": "كلمة مرور خاصة للاستوديو، 12 حرفاً على الأقل"
     },

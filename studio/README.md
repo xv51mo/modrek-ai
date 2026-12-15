@@ -13,3 +13,7 @@ Requires a Docker Compose host, a DNS name pointing to it, inbound ports 80/443,
 GitHub Pages only hosts static files; /studio/ shows a setup notice until a server is provisioned. The server serves the same index and proxies API calls and task video files behind HTTPS Basic Auth, without exposing API keys in browser code. The voice is Edge TTS Bassel (Iraqi Arabic), not Fenrir. Stock footage from Pexels, not AI-generated motion; output is intended to be a vertical MP4. Subtitle rendering is disabled until Arabic font/layout is tested. Provider availability, rendering, cost and Docker compatibility are not yet tested on a live server. Upstream latest image should be pinned to a verified release after testing.
 
 Upstream: https://github.com/harry0703/MoneyPrinterTurbo
+
+### WATAD على مسار Codespaces الخاص `/motion`
+
+راجع [تقرير تطوير WATAD](WATAD-REVIEW-AR.md) لتشغيل المسار، إعداد أسرار الخادم، وفصل الاختبارات المحلية عن الاعتماد الإبداعي.

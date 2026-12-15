@@ -834,3 +834,38 @@ body[data-view='chat'] .assistant {
   gap: 6px;
 }
 #generateBtn { flex-shrink: 0; }
+
+.motionEntry {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 9px 14px;
+  padding: 12px 14px;
+  margin: 0 0 16px;
+  border: 1px solid #20c99742;
+  border-radius: 16px;
+  background: #20c99709;
+}
+.motionEntry h2 {
+  font-size: 13px;
+  color: #85ebcd;
+}
+.motionEntry .note {
+  font-size: 11px;
+}
+.motionEntry .actions,
+#motionLinkForm .actions {
+  flex-wrap: wrap;
+  margin: 0;
+}
+#motionLinkForm input {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  margin-top: 5px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--base);
+}

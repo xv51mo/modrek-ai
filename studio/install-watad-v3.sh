@@ -19,7 +19,7 @@ fi
 if [ ! -f "$R/package-lock.json" ]; then
   npm install --prefix "$R" --save-exact --ignore-scripts --no-audit --no-fund \
     gsap@3.13.0 three@0.180.0 lucide-static@0.468.0 \
-    @fontsource/ibm-plex-sans-arabic@5 @fontsource/cairo@5
+    @fontsource/ibm-plex-sans-arabic@5.3.1 @fontsource/cairo@5.3.1
 else
   npm ci --prefix "$R" --ignore-scripts --no-audit --no-fund
 fi

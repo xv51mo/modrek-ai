@@ -1,14 +1,16 @@
 """WATAD V3: native browser rendering with installed motion/3D/font libraries and fail-closed review."""
-import argparse, base64, functools, io, json, math, os, random, re, shutil, subprocess, sys, tempfile, threading
+import argparse, base64, functools, hashlib, io, json, math, os, random, re, shutil, subprocess, sys, tempfile, threading
 from pathlib import Path
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 import requests
 from PIL import Image, ImageDraw, ImageOps
-from fenrir_voice import generate_narration
+from fenrir_voice import MODEL, generate_narration, validate_wav
+import gemini_writer
 from quality_gate import audit, CRITERIA
+from scene_voice import FPS, frame_lengths, narrate_scenes
 
-R=Path.home()/".cache/watad-v3"
+R=Path(os.environ.get("WATAD_V3_CACHE",Path.home()/".cache/watad-v3"))
 N=R/"node_modules"
 LIB=R/"photos"
 TEMPLATE=Path(__file__).with_name("watad-v3-render.html")
@@ -141,7 +143,19 @@ def seed():
 def available_icons():
     return sorted(p.stem for p in (N/"lucide-static"/"icons").glob("*.svg") if re.fullmatch(r"[a-z0-9-]+",p.stem))
 
+def writer_provider():
+    return os.environ.get("WATAD_WRITER_PROVIDER", "groq").strip().lower()
+
+
 def request_storyboard(system, topic):
+    provider = writer_provider()
+    if provider == "gemini":
+        try:
+            return gemini_writer.request(system, topic)
+        except gemini_writer.InvalidGeminiStoryboard:
+            raise InvalidStoryboard("Invalid Gemini storyboard") from None
+    if provider != "groq":
+        raise RuntimeError("مزود كتابة السكربت غير مدعوم.")
     key=os.environ.get("GROQ_API_KEY","").strip()
     if not key: raise RuntimeError("مفتاح Groq غير مضبوط على الخادم.")
     model=os.environ.get("GROQ_MODEL","").strip() or "openai/gpt-oss-20b"
@@ -231,14 +245,69 @@ def normalize_scene_design(scene, icons, used_layouts):
     used_layouts.add(layout)
     return scene
 
+class InvalidStoryboard(RuntimeError):
+    pass
+
+
+# High-risk factual claims only. Ordinary counts ("3 tips", "step 2") remain valid.
+MEASURED_CLAIM=re.compile(r"(?<![\w.,])\d+(?:[.,٫]\d+)?\s*(?:[%٪]|دولار\b|دينار\b|مليون\b|مليار\b|كم/س\b)")
+POSSIBLE_SECRET=re.compile(r"(?:AIza[0-9A-Za-z_-]{30,}|AQ\.[0-9A-Za-z_-]{32,}|gsk_[0-9A-Za-z_-]{24,}|gh[pousr]_[0-9A-Za-z_]{24,})")
+ARABIC_DIGITS=str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٪٫","01234567890123456789%.")
+
+
+def observed_claims(text):
+    return {re.sub(r"\s+","",m.group()) for m in MEASURED_CLAIM.finditer(text.translate(ARABIC_DIGITS))}
+
+
+def check_editorial(scenes,topic):
+    spoken=[]
+    allowed=observed_claims(topic)
+    for scene in scenes:
+        text=scene["narration"]
+        normalized=re.sub(r"[\W_]+"," ",text.casefold()).strip()
+        if not re.search(r"[ؠ-ي]",text) or normalized in spoken:
+            raise InvalidStoryboard("Narration must be Arabic and distinct across scenes")
+        spoken.append(normalized)
+        for field in ("narration","caption","headline"):
+            if observed_claims(scene[field])-allowed:
+                raise InvalidStoryboard("Numeric claim not present in the brief")
+
+
+# A compact visual vocabulary avoids feeding the entire Lucide catalog to the writer.
+# The local validator still recognizes every installed icon and handles semantic fallbacks.
+WRITER_ICONS = tuple(dict.fromkeys((*ICONS, *("""
+circle sparkles square play video clapperboard file-video subtitles languages captions timer
+folder-open files file-text download upload link list-check check search settings sliders-horizontal
+volume-2 audio-lines mic smartphone laptop bluetooth wifi battery-charging camera bell-off
+clock hourglass focus target book-open notebook-pen pen-line palette image layers scissors
+shopping-bag coffee cup-soda utensils globe leaf factory wrench shield-check flame
+message-circle users chart-no-axes-combined trending-up lightbulb
+""".split()))))
+
+def writer_icons(topic, installed):
+    tokens=set(re.findall(r"[a-z0-9]+",topic.casefold()))
+    matched=[name for name in installed if tokens.intersection(name.split("-"))][:24]
+    present=set(installed)
+    selected=[name for name in dict.fromkeys((*matched,*WRITER_ICONS)) if name in present]
+    return selected if len(selected)>=5 else installed
+
+
 def plan(topic):
-    catalog=read_catalog()
+    if not isinstance(topic,str) or not 1<=len(topic.strip())<=1200:
+        raise ValueError("موضوع الفيديو لازم يكون بين حرف واحد و١٢٠٠ حرف.")
+    if POSSIBLE_SECRET.search(topic):
+        raise RuntimeError("النص يشبه مفتاح وصول. خزّن بيانات الاعتماد بالخادم، مو بخانة الموضوع.")
+    catalog=read_catalog() if (LIB/"catalog.json").exists() else []
     icons=available_icons()
     if len(icons)<5: raise RuntimeError("Local assets not ready")
-    asset_list=[{"id":x["id"],"category":x["category"],"tags":str(x["tags"])[:160],"width":x.get("width"),"height":x.get("height")} for x in catalog]
+    # Keep the full catalog for local validation; bound the provider prompt.
+    # Always prefer topic-linked metadata, with stable ordering for tied candidates.
+    terms={word.casefold() for word in re.findall(r"[^\W_]+",topic) if len(word)>3}
+    relevant=sorted(catalog,key=lambda x:sum(word in (str(x.get("category",""))+" "+str(x.get("tags",""))).casefold() for word in terms),reverse=True)[:36]
+    asset_list=[{"id":x["id"],"category":x["category"],"tags":str(x["tags"])[:112],"width":x.get("width"),"height":x.get("height")} for x in relevant]
     system=("Produce WATAD TECH content in Iraqi Arabic as a finished mixed-media editorial reel, on the topic in the brief. "
-        "Infer the editorial format automatically: (1) review or real-world experiment; (2) verified tech news; "
-        "(3) quick practical explainer; (4) smart tool or solution. Keep the requested topic, not a fixed industry or audience. "
+        "Infer the editorial format automatically: review or experiment, news requiring evidence, practical explainer, tool demo, fictional story, or brand concept. Keep the requested topic, not a fixed industry or audience. Treat fictional examples as fictional. "
+        "Write a continuous spoken story first: concrete hook, clear development, and a useful ending. Then break the voice into consecutive, non-overlapping scenes; design the visual action from each scene’s own narration, never the reverse. Avoid invented performance, testimonial, or promotional claims. "
         "Reviews: explain what can be demonstrated, its limitations and who benefits; never claim first-hand testing or measured results without evidence in the brief. "
         "Experiments without supplied results may be presented as demonstrations, not as completed tests. "
         "For today's news or other time-sensitive claims, do not guess and do not invent links, dates, quotes, prices or sources. "
@@ -249,12 +318,27 @@ def plan(topic):
         "Otherwise return one JSON object {\"scenes\":[five objects]}; each object has asset_id,icon,layout,headline,caption,narration. "
         "Use each layout cover,cutout,diagram,split,poster once. Headline 2-5 Arabic words; caption 3-8 Arabic words; narration 8-14 Iraqi Arabic words, one continuous factual story with a strong hook. If the brief asks for a specific number of tips or use cases, deliver exactly that number; remaining scenes serve as hook, examples, or conclusion, not extra numbered tips. "
         "Choose images by concrete semantic relevance, not generic technology. Prefer high-resolution photos where available; for software explainers choose a specific icon that depicts the actual action, not a generic AI or geometric symbol. Do not select a generic icon if a more precise installed icon exists. No production instructions in narration. "
-        "Local catalog: "+json.dumps(asset_list,ensure_ascii=False)+"; icons: "+",".join(icons))
-    data=request_storyboard(system,topic)
-    if data.get("needs_verification") is not False: raise RuntimeError("الخبر يحتاج تحقق من مصدر رسمي قبل إنتاجه؛ ما راح ننشر خبر غير متحقق.")
-    if data.get("unsupported"): raise RuntimeError("المخزون المحلي ما بيه خمس صور مناسبة لهذا الموضوع؛ لم ننتج صورًا غير مرتبطة.")
+        "Local catalog: "+json.dumps(asset_list,ensure_ascii=False)+"; icons: "+",".join(writer_icons(topic,icons)))
+    for attempt in range(2):
+        extra=("" if not attempt else
+               " The prior answer failed validation. Use five distinct Arabic narration lines, five complete entries, no invented numeric claims, and graphic where necessary.")
+        try:
+            return interpret_storyboard(request_storyboard(system+extra,topic),topic,catalog,icons)
+        except InvalidStoryboard:
+            if attempt:
+                raise RuntimeError("السيناريو ما اجتاز فحص النص بعد محاولتين؛ لم يبدأ الرندر.") from None
+
+
+def interpret_storyboard(data,topic,catalog,icons):
+    if not isinstance(data,dict) or type(data.get("needs_verification")) is not bool:
+        raise InvalidStoryboard("Missing verification status")
+    if data["needs_verification"]:
+        raise RuntimeError("الموضوع يحتاج تحقق من مصدر موثوق قبل الإنتاج؛ ما راح نعرض معلومات غير متحققة.")
+    if data.get("unsupported"): raise InvalidStoryboard("Missing storyboard assets")
     scenes=data.get("scenes",[])
-    if not isinstance(scenes,list) or len(scenes)!=5: raise RuntimeError("Invalid storyboard")
+    if not isinstance(scenes,list) or len(scenes)!=5 or any(not isinstance(s,dict) for s in scenes):
+        raise InvalidStoryboard("Invalid storyboard")
+    scenes=[dict(s) for s in scenes]
     allowed={str(x["id"]):x for x in catalog};used=set();layouts=set();sources=[]
     for s in scenes:
         normalize_scene_design(s,icons,layouts)
@@ -267,7 +351,10 @@ def plan(topic):
             used.add(sid);sources.append(allowed[sid])
         s["asset_id"]=sid
         for k,lim in (("headline",65),("caption",90),("narration",190)):
-            if not isinstance(s.get(k),str) or not 1<=len(s[k].strip())<=lim: raise RuntimeError("Invalid storyboard text")
+            if not isinstance(s.get(k),str) or not 1<=len(s[k].strip())<=lim:
+                raise InvalidStoryboard("Invalid storyboard text")
+            s[k]=s[k].strip()
+    check_editorial(scenes,topic)
     return scenes,sources
 
 def prepare_visuals(scenes,folder):
@@ -346,24 +433,37 @@ def install_render_files(folder):
 class Quiet(SimpleHTTPRequestHandler):
     def log_message(self,*a): pass
 
-def render(scenes,photos,audio,duration,out,notify=lambda p:None,seed=0):
+def is_browser_matte(jpeg):
+    """Detect Chromium's uniform page matte, not a deliberate dark scene or wipe."""
+    with Image.open(io.BytesIO(jpeg)) as image:
+        image.draft("RGB",(96,170))
+        small=image.convert("RGB").resize((24,42),Image.Resampling.BOX)
+        ranges=small.getextrema()
+    return all(high-low<=5 and abs((low+high)/2-expected)<=4
+               for (low,high),expected in zip(ranges,(22,26,28)))
+
+
+def render(scenes,photos,audio,duration,out,notify=lambda p:None,seed=0,scene_frames=None):
     sys.path.insert(0,str(R/"python"))
     from playwright.sync_api import sync_playwright
     with tempfile.TemporaryDirectory(prefix="watad-render-") as tmp:
         folder=Path(tmp);install_render_files(folder)
-        weights=[max(1,len(s["narration"].split())) for s in scenes]
-        actual=[];frames=max(1,round(duration*30));bounds=[0]+[round(frames*sum(weights[:i])/sum(weights)) for i in range(1,len(weights))]+[frames]
+        if len(photos)!=len(scenes): raise ValueError("Each scene needs one visual")
+        lengths=frame_lengths(scenes,duration,scene_frames)
+        actual=[];frames=sum(lengths)
         for i,(s,photo) in enumerate(zip(scenes,photos)):
             p=f"photo-{i}"+(".svg" if Path(photo).suffix.lower()==".svg" else ".jpg");shutil.copyfile(photo,folder/p)
             icon=f"icon-{i}.svg";shutil.copyfile(N/"lucide-static"/"icons"/(s["icon"]+".svg"),folder/icon)
-            actual.append(dict(s,photo=p,icon=icon,duration=(bounds[i+1]-bounds[i])/30))
+            actual.append(dict(s,photo=p,icon=icon,duration=lengths[i]/FPS,frames=lengths[i]))
         (folder/"data.json").write_text(json.dumps({"scenes":actual,"seed":seed},ensure_ascii=False),encoding="utf-8")
         server=ThreadingHTTPServer(("127.0.0.1",0),functools.partial(Quiet,directory=str(folder)))
         threading.Thread(target=server.serve_forever,daemon=True).start()
         origin=f"http://127.0.0.1:{server.server_port}"
         try:
             with sync_playwright() as pw:
-                exe=shutil.which("chromium") or shutil.which("google-chrome")
+                exe=os.environ.get("WATAD_CHROMIUM_EXECUTABLE") or (
+                    None if Path(pw.chromium.executable_path).is_file()
+                    else shutil.which("chromium") or shutil.which("google-chrome"))
                 browser=pw.chromium.launch(executable_path=exe,headless=True,args=["--no-sandbox","--disable-dev-shm-usage","--enable-unsafe-swiftshader","--use-angle=swiftshader"])
                 try:
                     page=browser.new_page(viewport={"width":1080,"height":1920},device_scale_factor=1)
@@ -372,12 +472,29 @@ def render(scenes,photos,audio,duration,out,notify=lambda p:None,seed=0):
                     page.goto(origin+"/index.html",wait_until="load")
                     try: page.wait_for_function("window.watadReady === true",timeout=45000)
                     except Exception: raise RuntimeError("Motion browser initialization failed: "+("; ".join(errors)[:180] or "WebGL/font/assets")) from None
-                    cmd=["ffmpeg","-y","-v","error","-f","image2pipe","-framerate","30","-c:v","mjpeg","-i","pipe:0","-i",str(audio),"-c:v","libx264","-preset","veryfast","-crf","18","-threads","2","-pix_fmt","yuv420p","-c:a","aac","-b:a","160k","-shortest","-movflags","+faststart",str(out)]
+                    cmd=["ffmpeg","-y","-v","error","-f","image2pipe","-framerate","30","-c:v","mjpeg","-i","pipe:0","-i",str(audio),"-c:v","libx264","-preset","veryfast","-crf","18","-threads","2","-pix_fmt","yuv420p","-c:a","aac","-b:a","160k","-af","alimiter=limit=0.82:level=0:latency=1,apad","-shortest","-movflags","+faststart",str(out)]
                     with subprocess.Popen(cmd,stdin=subprocess.PIPE,stderr=subprocess.PIPE) as proc:
                         try:
+                            recoveries=0
+                            def capture_at(frame):
+                                page.evaluate("(t)=>window.renderAt(t)",frame/FPS)
+                                return page.screenshot(type="jpeg",quality=95,
+                                    clip={"x":0,"y":0,"width":1080,"height":1920},timeout=30000)
+
                             for j in range(frames):
-                                page.evaluate("(t)=>window.renderAt(t)",j/30)
-                                proc.stdin.write(page.screenshot(type="jpeg",quality=95,timeout=30000))
+                                jpeg=capture_at(j)
+                                if is_browser_matte(jpeg):
+                                    recoveries+=1
+                                    if recoveries>3:
+                                        raise RuntimeError("Repeated blank browser frames; render stopped before review")
+                                    # A fresh compositor can paint the same absolute frame without
+                                    # losing the shot as accelerated layers from earlier frames retire.
+                                    page.reload(wait_until="load")
+                                    page.wait_for_function("window.watadReady === true",timeout=45000)
+                                    jpeg=capture_at(j)
+                                    if is_browser_matte(jpeg):
+                                        raise RuntimeError(f"Blank browser frame {j}; retry failed")
+                                proc.stdin.write(jpeg)
                                 if j%30==0: notify(45+int(35*j/frames))
                             proc.stdin.close();err=proc.stderr.read()
                             if proc.wait()!=0: raise RuntimeError("FFmpeg native render failed")
@@ -391,15 +508,56 @@ def review(video,topic,scenes):
     """One model review of actual generated video, not a score inferred from a storyboard."""
     report=audit(video)
     if report["errors"]: return {"pass":False,"technical":report,"reason":"Technical audit failed","criteria":{}}
+    review_key=os.environ.get("GEMINI_API_KEY","").strip()
+    if not review_key:
+        return {"pass":False,"review_status":"unavailable","technical":report,
+                "reason":"Gemini review credential not configured","criteria":{}}
     with tempfile.TemporaryDirectory() as tmp:
         preview=Path(tmp)/"review.mp4"
         subprocess.run(["ffmpeg","-y","-v","error","-i",str(video),"-vf","scale=540:960,fps=12","-c:v","libx264","-b:v","1300k","-maxrate","1500k","-bufsize","3000k","-c:a","aac","-b:a","80k",str(preview)],check=True)
         raw=preview.read_bytes()
+        transition_parts = []
+        boundaries = []
+        try:
+            boundaries = json.loads(Path(video).with_name("plan.json").read_text())["timing"]["scene_frames"]
+            if (len(boundaries) != len(scenes) or not all(type(x) is int and x > 0 for x in boundaries)
+                    or sum(boundaries) > 2700):
+                boundaries = []
+        except (OSError, ValueError, KeyError, TypeError):
+            boundaries = []
+        for i in range(1, len(boundaries)):
+            cut = sum(boundaries[:i])
+            offsets = [d for d in (-9, -4, -1, 0, 1, 4, 9) if 0 <= cut+d < sum(boundaries)]
+            if not offsets:
+                continue
+            width, height = 120, 214
+            expr = "+".join(f"eq(n\\,{cut+d})" for d in offsets)
+            command = ["ffmpeg","-v","error","-threads","1","-i",str(video),"-vf",
+                       f"select={expr},scale={width}:{height}","-fps_mode","vfr","-an",
+                       "-threads","1","-f","rawvideo","-pix_fmt","rgb24","pipe:1"]
+            try:
+                frames = subprocess.check_output(command, timeout=25)
+            except (subprocess.SubprocessError, OSError):
+                continue
+            stride = width * height * 3
+            if len(frames) != stride * len(offsets):
+                continue
+            strip = Image.new("RGB", (width * len(offsets), height+24), "#1a2022")
+            draw = ImageDraw.Draw(strip)
+            for j, d in enumerate(offsets):
+                strip.paste(Image.frombytes("RGB",(width,height),frames[j*stride:(j+1)*stride]),(width*j,0))
+                draw.text((width*j+6,height+5),f"{(cut+d)/FPS:.3f}s",fill="white")
+            buffer = io.BytesIO()
+            strip.save(buffer,format="JPEG",quality=88)
+            transition_parts.extend([
+                {"text":f"Original-render samples around cut {i} at {cut/FPS:.3f}s, left to right. Use only for what the stills can show."},
+                {"inlineData":{"mimeType":"image/jpeg","data":base64.b64encode(buffer.getvalue()).decode()}},
+            ])
         if len(raw)>13_000_000: return {"pass":False,"technical":report,"reason":"Review input too large","criteria":{}}
         instruction=("You are an independent, strict Arabic motion-design reviewer. Inspect the ACTUAL attached rendered video and narration, not just the storyboard. "
            "Use commercial social-media editorial mixed-media standards: strong hook, relevant real photos where appropriate and clearly illustrative original graphics otherwise, Arabic typography, good lighting, layered design, intentional GSAP motion, actual 3D, clear transitions, natural Iraqi narration, audiovisual synchronization. "
            "Do not award 9 unless the actual evidence supports it. For any criterion you cannot assess from sampled video/audio, return null. "
-           "For each score below 9, identify a specific visible or audible defect, its timestamp, and one concrete corrective action in the evidence field; do not merely praise a criterion scored below 9. For motion and transitions, distinguish visible temporal evidence from assumptions about the renderer. Never infer technical resolution or compression quality from the downscaled review copy; the separate technical audit measures the original file. "
+           "For each score below 9, identify a specific visible or audible defect, its timestamp, and one concrete corrective action in the evidence field; do not merely praise a criterion scored below 9. For motion and transitions, use the original-frame strips if provided and distinguish still-frame evidence from actual playback. Never infer a cut from one frame per second. Never infer technical resolution or compression quality from the downscaled review copy; the separate technical audit measures the original file. "
            "Return JSON {criteria:{criterion:{score:number_or_null,evidence:string,timestamps:[string]}},verdict:string}. Every criterion must be supplied; scores 0-10. "
            "Use these exact criteria: "+",".join(CRITERIA)+". Topic: "+topic+"; intended narration: "+" ".join(s["narration"] for s in scenes))
         from time import sleep
@@ -407,7 +565,7 @@ def review(video,topic,scenes):
         if preferred not in ("gemini-4-hydrogen","gemini-3.8-flash","gemini-3.6-flash","gemini-3.5-flash-lite"):
             raise RuntimeError("Unsupported Gemini review model")
         models=list(dict.fromkeys([preferred,"gemini-3.5-flash-lite","gemini-4-hydrogen","gemini-3.8-flash"]))
-        payload={"contents":[{"parts":[{"inlineData":{"mimeType":"video/mp4","data":base64.b64encode(raw).decode()}},{"text":instruction}]}],
+        payload={"contents":[{"parts":[{"inlineData":{"mimeType":"video/mp4","data":base64.b64encode(raw).decode()}},{"text":instruction}, *transition_parts]}],
                  "generationConfig":{"responseMimeType":"application/json","maxOutputTokens":8192}}
         scores=None
         reason="Visual review unavailable"
@@ -415,7 +573,7 @@ def review(video,topic,scenes):
         for model in models:
             try:
                 r=requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                    headers={"x-goog-api-key":os.environ["GEMINI_API_KEY"]},json=payload,timeout=(20,180))
+                    headers={"x-goog-api-key":review_key},json=payload,timeout=(20,180),allow_redirects=False)
                 attempts.append({"model":model,"http":r.status_code})
                 if not r.ok:
                     reason=f"Gemini review HTTP {r.status_code}"
@@ -424,9 +582,9 @@ def review(video,topic,scenes):
                     if r.status_code==503 and model=="gemini-3.5-flash-lite":
                         try:
                             probe=requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                                headers={"x-goog-api-key":os.environ["GEMINI_API_KEY"]},
+                                headers={"x-goog-api-key":review_key},
                                 json={"contents":[{"parts":[{"text":"Reply OK."}]}],"generationConfig":{"maxOutputTokens":128}},
-                                timeout=(10,30))
+                                timeout=(10,30),allow_redirects=False)
                             attempts[-1]["text_probe_http"]=probe.status_code
                         except requests.RequestException:
                             attempts[-1]["text_probe_http"]="connection_error"
@@ -455,75 +613,117 @@ def review(video,topic,scenes):
             valid=not isinstance(score,bool) and isinstance(score,(int,float)) and math.isfinite(score) and 0<=score<=10
             evidence=isinstance(ev,str) and bool(ev.strip()) and isinstance(ts,list) and bool(ts) and all(isinstance(t,str) and t.strip() for t in ts)
             clean[k]={"score":score if valid else None,"evidence":ev[:1000] if isinstance(ev,str) else "Not assessed","timestamps":ts[:8] if isinstance(ts,list) else []}
-            if not valid or score<9 or not evidence: failed.append(k)
-        return {"pass":not failed,"review_status":"passed" if not failed else "rejected","review_model":model,"review_attempts":attempts,"criteria":clean,"failed":failed,"technical":report,"reason":"Below 9 or missing evidence" if failed else "Passed automated review only","method":"Gemini sampled video/audio review; not human approval or a guarantee"}
+            if k == "technical_export":
+                clean[k]={"score":None,"evidence":"Verified separately against the original export; see technical audit.","timestamps":[],"source":"audit","passed":True}
+            elif not valid or score<9 or not evidence:
+                failed.append(k)
+        return {"pass":not failed,"review_status":"passed" if not failed else "rejected","review_model":model,"review_attempts":attempts,"criteria":clean,"failed":failed,"technical":report,"reason":"Below 9 or missing evidence" if failed else "Passed automated review only","method":"Gemini sampled video/audio review plus original-frame strips when available; not human approval or a guarantee"}
 
-def produce(topic,folder,notify):
-    folder=Path(folder);folder.mkdir(parents=True,exist_ok=True)
-    notify(5,"planning")
-    scenes,sources=plan(topic)
-    (folder/"plan.json").write_text(json.dumps({"topic":topic,"scenes":scenes,"sources":sources},ensure_ascii=False,indent=2),encoding="utf-8")
+def saved_voice_synthesizer(folder):
+    """Memoize only verified, verbatim Fenrir clips held inside one private job."""
+    directory=Path(folder)/"voice-clips"
+    directory.mkdir(mode=0o700,exist_ok=True)
+    def synthesize(text, output):
+        key=hashlib.sha256((MODEL+"\0Fenrir\0"+text).encode()).hexdigest()
+        saved=directory/(key+".wav")
+        try:
+            raw=saved.read_bytes()
+            validate_wav(raw)
+            Path(output).write_bytes(raw)
+            return
+        except (OSError, ValueError):
+            pass
+        generate_narration(text,output)
+        raw=Path(output).read_bytes()
+        validate_wav(raw)
+        temp=saved.with_suffix(".tmp")
+        temp.write_bytes(raw)
+        temp.replace(saved)
+    return synthesize
+
+
+def produce(topic,folder,notify,*,resume_voice=False):
+    folder=Path(folder);folder.mkdir(mode=0o700,parents=True,exist_ok=True)
+    plan_path=folder/"plan.json"
+    if resume_voice:
+        data=json.loads(plan_path.read_text(encoding="utf-8"))
+        if data.get("topic") != topic:
+            raise RuntimeError("موضوع المهمة المحفوظة لا يطابق الطلب.")
+        scenes=data["scenes"]
+    else:
+        notify(5,"planning")
+        scenes,sources=plan(topic)
+        data={"topic":topic,"scenes":scenes,"sources":sources,"render_seed":0}
+        plan_path.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
     notify(20,"voice")
-    duration=generate_narration(" ".join(s["narration"] for s in scenes),folder/"voice.wav")
-    if not 4<=duration<=90: raise RuntimeError("Unexpected narration length")
+    duration,scene_frames=narrate_scenes(scenes,folder/"voice.wav",saved_voice_synthesizer(folder),
+                                       lambda n:notify(20+3*n,"voice"))
+    data["timing"]={"source":"measured_pcm","fps":FPS,"scene_frames":scene_frames}
+    plan_path.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
     notify(40,"rendering")
-    render(scenes,prepare_visuals(scenes,folder),folder/"voice.wav",duration,folder/"draft.mp4",lambda p:notify(p,"rendering"),random.randrange(5))
+    render(scenes,prepare_visuals(scenes,folder),folder/"voice.wav",duration,folder/"draft.mp4",
+           lambda p:notify(p,"rendering"),data["render_seed"],scene_frames=scene_frames)
     notify(85,"reviewing")
     report=review(folder/"draft.mp4",topic,scenes)
     (folder/"review.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     if report["pass"]: (folder/"draft.mp4").replace(folder/"final.mp4")
     return report
 
-def retry_latest_review(topic=None):
-    root=Path("/MoneyPrinterTurbo/storage/watad-v3")
-    candidates=[]
-    for draft in root.glob("*/draft.mp4"):
-        if not re.fullmatch(r"[a-f0-9]{32}",draft.parent.name): continue
-        try:
-            old=json.loads((draft.parent/"review.json").read_text(encoding="utf-8"))
-            if old.get("pass") is not False or old.get("criteria"): continue
-            if old.get("technical",{}).get("errors"): continue
-            if not (draft.parent/"plan.json").is_file(): continue
-            candidates.append(draft)
-        except (OSError,ValueError,TypeError): continue
-    if not candidates: raise RuntimeError("No saved draft with an unavailable review")
-    draft=max(candidates,key=lambda p:p.stat().st_mtime)
-    folder=draft.parent
-    plan_data=json.loads((folder/"plan.json").read_text(encoding="utf-8"))
-    scenes=plan_data["scenes"]
-    original_topic=plan_data.get("topic") or topic
-    if not original_topic: raise RuntimeError("Supply original topic using --topic")
-    print("REVIEWING SAVED DRAFT:",folder.name,flush=True)
-    report=review(draft,original_topic,scenes)
-    tmp=folder/"review.tmp"
-    tmp.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
-    tmp.replace(folder/"review.json")
-    if report.get("pass") is True: draft.replace(folder/"final.mp4")
-    print(json.dumps({"status":report.get("review_status","rejected"),"reason":report.get("reason"),"model":report.get("review_model"),"attempts":report.get("review_attempts"),"criteria":report.get("criteria")},ensure_ascii=False,indent=2),flush=True)
-    host=os.environ.get("CODESPACE_NAME","")+"-8080."+os.environ.get("GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN","app.github.dev")
-    print("REVIEW LINK: https://"+host+"/motion?job="+folder.name,flush=True)
+def job_folder(job, root=None):
+    if not re.fullmatch(r"[a-f0-9]{32}", job):
+        raise ValueError("Supply the exact 32-character job ID")
+    root = Path(root if root is not None else os.environ.get(
+        "WATAD_JOB_ROOT", "/MoneyPrinterTurbo/storage/watad-v3"))
+    folder = root / job
+    if folder.is_symlink():
+        raise ValueError("Job directory cannot be a symlink")
+    return folder
 
-def revise_latest():
-    """Render a new visual revision using the same script, sources and voice.
-    Preserve the rejected original and its review; no score reuse or regrading.
-    """
+def review_unavailable(report):
+    return (isinstance(report, dict) and report.get("pass") is False
+            and report.get("review_status") == "unavailable" and not report.get("criteria")
+            and isinstance(report.get("technical"), dict) and report["technical"].get("errors") == [])
+
+def retry_saved_review(job, root=None):
+    """Review only the already-voiced export for an explicitly selected job."""
+    folder = job_folder(job, root)
+    draft = folder / "draft.mp4"
+    report_path = folder / "review.json"
+    plan_path = folder / "plan.json"
+    final = folder / "final.mp4"
+    if final.exists() or not all(p.is_file() and not p.is_symlink() for p in (draft, report_path, plan_path)):
+        raise ValueError("No eligible saved draft")
+    previous = json.loads(report_path.read_text(encoding="utf-8"))
+    if not review_unavailable(previous):
+        raise ValueError("Only an unavailable review can be retried")
+    data = json.loads(plan_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("Invalid saved plan")
+    topic, scenes = data.get("topic"), data.get("scenes")
+    if (not isinstance(topic, str) or not topic.strip() or not isinstance(scenes, list) or len(scenes) != 5
+            or any(not isinstance(scene, dict) or not isinstance(scene.get("narration"), str)
+                   or not scene["narration"].strip() for scene in scenes)):
+        raise ValueError("Invalid saved plan")
+    result = review(draft, topic, scenes)
+    tmp = report_path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    if result.get("pass") is True and result.get("review_status") == "passed":
+        draft.replace(final)
+    tmp.replace(report_path)
+    return result
+
+def revise_saved(job, root=None):
+    """Render an explicitly selected rejected draft using its original voice."""
     import uuid
-    root=Path("/MoneyPrinterTurbo/storage/watad-v3")
-    candidates=[]
+    old = job_folder(job, root)
+    root = old.parent
+    report = json.loads((old/"review.json").read_text(encoding="utf-8"))
     visual={"lighting_color","motion","transitions","identity","composition","image_relevance","arabic_typography"}
-    for draft in root.glob("*/draft.mp4"):
-        if not re.fullmatch(r"[a-f0-9]{32}",draft.parent.name): continue
-        try:
-            report=json.loads((draft.parent/"review.json").read_text(encoding="utf-8"))
-            failures=set(report.get("failed",[]))
-            if report.get("pass") is not False or report.get("review_status")!="rejected": continue
-            if not failures or not failures.issubset(visual): continue
-            if report.get("technical",{}).get("errors"): continue
-            if not (draft.parent/"voice.wav").is_file() or not (draft.parent/"plan.json").is_file(): continue
-            candidates.append(draft)
-        except (OSError,ValueError,TypeError): continue
-    if not candidates: raise RuntimeError("No rejected visual-only draft suitable for revision")
-    old=max(candidates,key=lambda p:p.stat().st_mtime).parent
+    failures=set(report.get("failed",[]))
+    if (report.get("pass") is not False or report.get("review_status")!="rejected"
+            or not failures or not failures.issubset(visual) or report.get("technical",{}).get("errors")
+            or not all((old/file).is_file() for file in ("draft.mp4","voice.wav","plan.json"))):
+        raise ValueError("No rejected visual-only draft suitable for revision")
     data=json.loads((old/"plan.json").read_text(encoding="utf-8"))
     topic=data.get("topic")
     if not topic: raise RuntimeError("Original topic not recorded; revision cannot be safely compared")
@@ -536,7 +736,8 @@ def revise_latest():
     data["revision_of"]=old.name
     (folder/"plan.json").write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
     print("REVISING SAVED VIDEO:",old.name,"->",folder.name,flush=True)
-    render(scenes,prepare_visuals(scenes,folder),folder/"voice.wav",duration,folder/"draft.mp4",lambda p:print("RENDER:",p,flush=True),0)
+    render(scenes,prepare_visuals(scenes,folder),folder/"voice.wav",duration,folder/"draft.mp4",
+           lambda p:print("RENDER:",p,flush=True),0,scene_frames=data.get("timing",{}).get("scene_frames"))
     print("REVIEWING NEW RENDER",flush=True)
     report=review(folder/"draft.mp4",topic,scenes)
     report["revision_of"]=old.name
@@ -568,8 +769,29 @@ def self_test():
         if report["errors"]: raise RuntimeError(str(report["errors"]))
         print("WATAD V3 SELF TEST OK: native 1080x1920, 30fps; GSAP + Three.js + Arabic font")
 if __name__=="__main__":
-    p=argparse.ArgumentParser();p.add_argument("--seed",action="store_true");p.add_argument("--self-test",action="store_true");p.add_argument("--retry-review",action="store_true");p.add_argument("--revise-latest",action="store_true");p.add_argument("--topic");a=p.parse_args()
+    p=argparse.ArgumentParser()
+    mode=p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--seed",action="store_true")
+    mode.add_argument("--self-test",action="store_true")
+    mode.add_argument("--retry-review", metavar="JOB_ID", help="Retry only a selected saved review. Stop the web worker before operator recovery.")
+    mode.add_argument("--revise-job", metavar="JOB_ID", help="Visually revise a selected rejected job without regenerating its voice.")
+    mode.add_argument("--produce-dir",type=Path,help="Render one topic into a new private local directory.")
+    p.add_argument("--topic")
+    a=p.parse_args()
     if a.seed: seed()
     if a.self_test: self_test()
-    if a.retry_review: retry_latest_review(a.topic)
-    if a.revise_latest: revise_latest()
+    if a.retry_review:
+        result=retry_saved_review(a.retry_review)
+        print("Review status:",result.get("review_status"))
+        sys.exit(0 if result.get("review_status")=="passed" else 2)
+    if a.revise_job: revise_saved(a.revise_job)
+    if a.produce_dir:
+        if not a.topic: p.error("--produce-dir requires --topic")
+        if a.produce_dir.exists(): p.error("--produce-dir must be a new directory")
+        needed = ("GEMINI_API_KEY",) if writer_provider() == "gemini" else ("GROQ_API_KEY", "GEMINI_API_KEY")
+        if not all(os.environ.get(k, "").strip() for k in needed):
+            p.error("Configure the selected writer API key and GEMINI_API_KEY on the server.")
+        a.produce_dir.mkdir(parents=True,mode=0o700)
+        result=produce(a.topic,a.produce_dir,lambda percent,stage: print(percent,stage,flush=True))
+        print(json.dumps(result,ensure_ascii=False,indent=2))
+        sys.exit(0 if result.get("pass") is True else 2)

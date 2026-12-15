@@ -12,8 +12,9 @@
     <title>وَتَد تِك | WATAD TECH</title>
     <link rel="icon" href="./watad/mark.svg" />
     <link rel="preload" href="./watad/fonts/kufi.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="stylesheet" href="./watad/style.css?v=7" />
+    <link rel="stylesheet" href="./watad/style.css?v=9" />
     <script type="module" src="./watad/app.js?v=7"></script>
+    <script type="module" src="./watad/motion-entry.js?v=1"></script>
   </head>
   <body>
     <header>
@@ -67,6 +68,17 @@
           >محادثة
         </button>
       </nav>
+      <section id="motionEntry" class="motionEntry" aria-labelledby="motionEntryTitle" hidden>
+        <div>
+          <h2 id="motionEntryTitle">الإنتاج الاحترافي · الاستوديو الخاص</h2>
+          <p class="note">من فكرة إلى سكربت ومونتاج وتعليق عربي من Google.</p>
+          <p id="motionStatus" class="note" role="status"></p>
+        </div>
+        <div class="actions">
+          <a id="openMotionBtn" class="primary" target="_blank" rel="noopener noreferrer" hidden>افتح الاستوديو الخاص</a>
+          <button type="button" id="configureMotionBtn" aria-haspopup="dialog" aria-controls="motionLinkModal">ربط Codespace خاص</button>
+        </div>
+      </section>
       <section class="projectBar" aria-label="حفظ المشروع واسترجاعه">
         <div class="actions">
           <button type="button" id="saveProjectBtn">حفظ المشروع</button>
@@ -302,6 +314,25 @@
           ><button type="button" id="cancelSettingsBtn">إلغاء</button>
         </div>
         <p class="warning" id="settingError" role="alert"></p>
+      </form>
+    </dialog>
+    <dialog id="motionLinkModal" class="shell" aria-labelledby="motionLinkTitle">
+      <form id="motionLinkForm" method="dialog" novalidate>
+        <h2 id="motionLinkTitle">ربط الاستوديو الخاص</h2>
+        <p class="note" id="motionLinkHelp">من تبويب المنافذ في GitHub Codespaces، انسخ رابط منفذ وتد وخلي ظهوره خاصاً. الصفحة تحفظ الرابط بس، وما تنقل فكرتك ولا تطلب مفتاح.</p>
+        <label>رابط المنفذ الخاص
+          <input type="text" id="motionLinkInput" dir="ltr" inputmode="url" autocomplete="off"
+            autocapitalize="off" spellcheck="false" maxlength="180"
+            placeholder="https://my-codespace-7860.app.github.dev"
+            aria-describedby="motionLinkHelp motionLinkError" />
+        </label>
+        <p class="warning" id="motionLinkError" role="alert"></p>
+        <div class="actions">
+          <button type="submit" class="primary">حفظ الرابط</button>
+          <button type="button" id="closeMotionLinkBtn">إلغاء</button>
+          <button type="button" id="removeMotionLinkBtn" class="quiet" hidden>مسح الرابط</button>
+        </div>
+        <a href="https://github.com/xv51mo/modrek-ai/tree/codex/watad-voice-timing#الاستوديو-الخاص-للإنتاج-الاحترافي" target="_blank" rel="noopener noreferrer">تعليمات إعداد الاستوديو</a>
       </form>
     </dialog>
     <dialog id="newProjectModal" class="shell" aria-labelledby="newProjectTitle">

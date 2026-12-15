@@ -1,0 +1,16 @@
+{
+  "name": "WATAD Studio — Fenrir",
+  "build": { "dockerfile": "../../studio/Dockerfile.watad", "context": "../.." },
+  "remoteUser": "watad",
+  "overrideCommand": true,
+  "forwardPorts": [8080],
+  "portsAttributes": {
+    "8080": { "label": "WATAD Studio (private)", "onAutoForward": "openBrowser" }
+  },
+  "otherPortsAttributes": { "onAutoForward": "ignore" },
+  "postStartCommand": "bash .devcontainer/watad-studio/start.sh",
+  "secrets": {
+    "GEMINI_API_KEY": { "description": "Google AI Studio (server only): script, Iraqi Fenrir, review" },
+    "MODREK_PASSWORD": { "description": "WATAD private server password, at least 12 characters" }
+  }
+}
