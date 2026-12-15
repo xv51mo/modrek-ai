@@ -69,6 +69,8 @@ jobs:
           exit 1
       - name: Verify mobile video and audio exports
         run: python tests/watad_browser.py
+      - name: Verify private production entry on mobile
+        run: python tests/watad_motion_entry_browser.py
       - name: Verify project recovery and portable files
         run: python tests/watad_projects_browser.py
       - name: Print static server diagnostics

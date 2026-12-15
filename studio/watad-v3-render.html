@@ -19,10 +19,8 @@
 .signature{position:absolute;bottom:92px;left:80px;right:80px;display:flex;direction:ltr;justify-content:space-between;font:700 20px Arial;letter-spacing:3px;opacity:.8}
 .motion-accent{position:absolute;left:80px;top:530px;width:78px;height:6px;background:var(--accent);transform-origin:left;z-index:6}
 #transition{position:fixed;inset:0;overflow:clip;pointer-events:none;z-index:100;display:none}
-#transition div{position:absolute;background:#68d3c2;inset:0;transform-origin:left}
-#transition div:nth-child(2){background:#173b3e}
-#transition div:nth-child(3){background:#e7bc78}
-</style></head><body><main id="root"></main><aside id="transition"><div></div><div></div><div></div></aside><script src="gsap.min.js"></script><script type="module">
+#transition i{position:absolute;inset:0 0 0 auto;width:10%;height:100%;display:block;background:linear-gradient(90deg,transparent,#60c9b540,#60c9b5a0,transparent)}
+</style></head><body><main id="root"></main><aside id="transition" aria-hidden="true"><i></i></aside><script src="gsap.min.js"></script><script type="module">
 import * as THREE from './three.module.js';
 const data=await fetch('data.json').then(r=>r.json());
 const palettes=[['#132629','#f8f2e8','#68d3c2','#92b8b0','#284b4a'],['#f1eee4','#172f31','#146a61','#73938c','#ffffff'],['#172c30','#f8f2e8','#78d8c7','#71918d','#335555'],['#eeeae0','#1c3233','#146a61','#79958e','#ffffff'],['#142629','#f8f2e8','#68d3c2','#92b8b0','#2a4949']];
@@ -117,24 +115,21 @@ for(const {e,s} of shots){
  const rail=new THREE.Mesh(new THREE.BoxGeometry(1.24,.12,.35),side);rail.position.set(0,-.93,0);group.add(rail);
  group.visible=false;world.add(group);objects.push(group);
 }
-const transition=document.getElementById('transition'),panels=[...transition.children];
+const transition=document.getElementById('transition'),accent=transition.firstElementChild;
 const edges=durations.slice(0,-1).map((_,i)=>durations.slice(0,i+1).reduce((a,b)=>a+b,0));
 const total=durations.reduce((a,b)=>a+b,0);
 function transitionAt(time){
- const index=edges.findIndex((edge,j)=>Math.abs(time-edge)<=Math.min(.32,durations[j]*.22,durations[j+1]*.22));
+ const halfWindow=j=>Math.min(.19,durations[j]*.18,durations[j+1]*.18);
+ const index=edges.findIndex((edge,j)=>Math.abs(time-edge)<halfWindow(j));
  if(index<0){transition.style.display='none';return;}
  transition.style.display='block';
- const half=Math.min(.32,durations[index]*.22,durations[index+1]*.22);
+ const half=halfWindow(index);
  const p=Math.min(1,Math.max(0,(time-edges[index]+half)/(2*half)));
- const ease=x=>x*x*(3-2*x);
- for(let k=0;k<panels.length;k++){
-   const cover=ease(Math.min(1,Math.max(0,p/.5*1.35-k*.16)));
-   const leave=ease(Math.min(1,Math.max(0,(p-.5)/.5*1.35-k*.16)));
-   const vertical=index%2===1;
-   const sign=index%4<2?1:-1;
-   const amount=sign*(-100*(1-cover)+100*leave);
-   panels[k].style.transform=vertical?'translateY('+amount+'%)':'translateX('+amount+'%)';
- }
+ const eased=p*p*(3-2*p);
+ const x=index%2 ? -111+122*eased : 11-122*eased;
+ // Only a narrow translucent edge moves; neither shot is ever covered by a matte.
+ accent.style.opacity=String(Math.sin(Math.PI*p)*.64);
+ accent.style.transform='translateX('+x*10+'%)';
 }
 // Isolate each completed visual composition: do not keep inactive animation
 // layers in Chromium's paint tree across cuts.

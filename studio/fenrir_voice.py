@@ -16,6 +16,10 @@ STYLE = ("Natural, energetic Iraqi Arabic reels narrator. Speak the supplied "
 MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 
 
+class NarrationQuota(RuntimeError):
+    """The provider limited further narration requests."""
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None  # Never forward the credential header to a redirected endpoint.
@@ -59,6 +63,8 @@ def generate_narration(script, destination):
         with urllib.request.build_opener(_NoRedirect()).open(request, timeout=120) as response:
             body = response.read(MAX_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as exc:
+        if exc.code == 429:
+            raise NarrationQuota("Google بلغ حد طلبات الصوت. تگدر تكمل هالفيديو بعد ما تتجدد الحصة.") from None
         raise RuntimeError(f"Gemini TTS HTTP {exc.code}; check model access, key restrictions and quota") from None
     except (urllib.error.URLError, TimeoutError):
         raise RuntimeError("Gemini TTS connection failed") from None

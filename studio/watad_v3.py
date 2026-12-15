@@ -1,11 +1,12 @@
 """WATAD V3: native browser rendering with installed motion/3D/font libraries and fail-closed review."""
-import argparse, base64, functools, io, json, math, os, random, re, shutil, subprocess, sys, tempfile, threading
+import argparse, base64, functools, hashlib, io, json, math, os, random, re, shutil, subprocess, sys, tempfile, threading
 from pathlib import Path
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 import requests
 from PIL import Image, ImageDraw, ImageOps
-from fenrir_voice import generate_narration
+from fenrir_voice import MODEL, generate_narration, validate_wav
+import gemini_writer
 from quality_gate import audit, CRITERIA
 from scene_voice import FPS, frame_lengths, narrate_scenes
 
@@ -142,7 +143,19 @@ def seed():
 def available_icons():
     return sorted(p.stem for p in (N/"lucide-static"/"icons").glob("*.svg") if re.fullmatch(r"[a-z0-9-]+",p.stem))
 
+def writer_provider():
+    return os.environ.get("WATAD_WRITER_PROVIDER", "groq").strip().lower()
+
+
 def request_storyboard(system, topic):
+    provider = writer_provider()
+    if provider == "gemini":
+        try:
+            return gemini_writer.request(system, topic)
+        except gemini_writer.InvalidGeminiStoryboard:
+            raise InvalidStoryboard("Invalid Gemini storyboard") from None
+    if provider != "groq":
+        raise RuntimeError("مزود كتابة السكربت غير مدعوم.")
     key=os.environ.get("GROQ_API_KEY","").strip()
     if not key: raise RuntimeError("مفتاح Groq غير مضبوط على الخادم.")
     model=os.environ.get("GROQ_MODEL","").strip() or "openai/gpt-oss-20b"
@@ -480,11 +493,48 @@ def review(video,topic,scenes):
         preview=Path(tmp)/"review.mp4"
         subprocess.run(["ffmpeg","-y","-v","error","-i",str(video),"-vf","scale=540:960,fps=12","-c:v","libx264","-b:v","1300k","-maxrate","1500k","-bufsize","3000k","-c:a","aac","-b:a","80k",str(preview)],check=True)
         raw=preview.read_bytes()
+        transition_parts = []
+        boundaries = []
+        try:
+            boundaries = json.loads(Path(video).with_name("plan.json").read_text())["timing"]["scene_frames"]
+            if (len(boundaries) != len(scenes) or not all(type(x) is int and x > 0 for x in boundaries)
+                    or sum(boundaries) > 2700):
+                boundaries = []
+        except (OSError, ValueError, KeyError, TypeError):
+            boundaries = []
+        for i in range(1, len(boundaries)):
+            cut = sum(boundaries[:i])
+            offsets = [d for d in (-9, -4, -1, 0, 1, 4, 9) if 0 <= cut+d < sum(boundaries)]
+            if not offsets:
+                continue
+            width, height = 120, 214
+            expr = "+".join(f"eq(n\\,{cut+d})" for d in offsets)
+            command = ["ffmpeg","-v","error","-threads","1","-i",str(video),"-vf",
+                       f"select={expr},scale={width}:{height}","-fps_mode","vfr","-an",
+                       "-threads","1","-f","rawvideo","-pix_fmt","rgb24","pipe:1"]
+            try:
+                frames = subprocess.check_output(command, timeout=25)
+            except (subprocess.SubprocessError, OSError):
+                continue
+            stride = width * height * 3
+            if len(frames) != stride * len(offsets):
+                continue
+            strip = Image.new("RGB", (width * len(offsets), height+24), "#1a2022")
+            draw = ImageDraw.Draw(strip)
+            for j, d in enumerate(offsets):
+                strip.paste(Image.frombytes("RGB",(width,height),frames[j*stride:(j+1)*stride]),(width*j,0))
+                draw.text((width*j+6,height+5),f"{(cut+d)/FPS:.3f}s",fill="white")
+            buffer = io.BytesIO()
+            strip.save(buffer,format="JPEG",quality=88)
+            transition_parts.extend([
+                {"text":f"Original-render samples around cut {i} at {cut/FPS:.3f}s, left to right. Use only for what the stills can show."},
+                {"inlineData":{"mimeType":"image/jpeg","data":base64.b64encode(buffer.getvalue()).decode()}},
+            ])
         if len(raw)>13_000_000: return {"pass":False,"technical":report,"reason":"Review input too large","criteria":{}}
         instruction=("You are an independent, strict Arabic motion-design reviewer. Inspect the ACTUAL attached rendered video and narration, not just the storyboard. "
            "Use commercial social-media editorial mixed-media standards: strong hook, relevant real photos where appropriate and clearly illustrative original graphics otherwise, Arabic typography, good lighting, layered design, intentional GSAP motion, actual 3D, clear transitions, natural Iraqi narration, audiovisual synchronization. "
            "Do not award 9 unless the actual evidence supports it. For any criterion you cannot assess from sampled video/audio, return null. "
-           "For each score below 9, identify a specific visible or audible defect, its timestamp, and one concrete corrective action in the evidence field; do not merely praise a criterion scored below 9. For motion and transitions, distinguish visible temporal evidence from assumptions about the renderer. Never infer technical resolution or compression quality from the downscaled review copy; the separate technical audit measures the original file. "
+           "For each score below 9, identify a specific visible or audible defect, its timestamp, and one concrete corrective action in the evidence field; do not merely praise a criterion scored below 9. For motion and transitions, use the original-frame strips if provided and distinguish still-frame evidence from actual playback. Never infer a cut from one frame per second. Never infer technical resolution or compression quality from the downscaled review copy; the separate technical audit measures the original file. "
            "Return JSON {criteria:{criterion:{score:number_or_null,evidence:string,timestamps:[string]}},verdict:string}. Every criterion must be supplied; scores 0-10. "
            "Use these exact criteria: "+",".join(CRITERIA)+". Topic: "+topic+"; intended narration: "+" ".join(s["narration"] for s in scenes))
         from time import sleep
@@ -492,7 +542,7 @@ def review(video,topic,scenes):
         if preferred not in ("gemini-4-hydrogen","gemini-3.8-flash","gemini-3.6-flash","gemini-3.5-flash-lite"):
             raise RuntimeError("Unsupported Gemini review model")
         models=list(dict.fromkeys([preferred,"gemini-3.5-flash-lite","gemini-4-hydrogen","gemini-3.8-flash"]))
-        payload={"contents":[{"parts":[{"inlineData":{"mimeType":"video/mp4","data":base64.b64encode(raw).decode()}},{"text":instruction}]}],
+        payload={"contents":[{"parts":[{"inlineData":{"mimeType":"video/mp4","data":base64.b64encode(raw).decode()}},{"text":instruction}, *transition_parts]}],
                  "generationConfig":{"responseMimeType":"application/json","maxOutputTokens":8192}}
         scores=None
         reason="Visual review unavailable"
@@ -540,24 +590,56 @@ def review(video,topic,scenes):
             valid=not isinstance(score,bool) and isinstance(score,(int,float)) and math.isfinite(score) and 0<=score<=10
             evidence=isinstance(ev,str) and bool(ev.strip()) and isinstance(ts,list) and bool(ts) and all(isinstance(t,str) and t.strip() for t in ts)
             clean[k]={"score":score if valid else None,"evidence":ev[:1000] if isinstance(ev,str) else "Not assessed","timestamps":ts[:8] if isinstance(ts,list) else []}
-            if not valid or score<9 or not evidence: failed.append(k)
-        return {"pass":not failed,"review_status":"passed" if not failed else "rejected","review_model":model,"review_attempts":attempts,"criteria":clean,"failed":failed,"technical":report,"reason":"Below 9 or missing evidence" if failed else "Passed automated review only","method":"Gemini sampled video/audio review; not human approval or a guarantee"}
+            if k == "technical_export":
+                clean[k]={"score":None,"evidence":"Verified separately against the original export; see technical audit.","timestamps":[],"source":"audit","passed":True}
+            elif not valid or score<9 or not evidence:
+                failed.append(k)
+        return {"pass":not failed,"review_status":"passed" if not failed else "rejected","review_model":model,"review_attempts":attempts,"criteria":clean,"failed":failed,"technical":report,"reason":"Below 9 or missing evidence" if failed else "Passed automated review only","method":"Gemini sampled video/audio review plus original-frame strips when available; not human approval or a guarantee"}
 
-def produce(topic,folder,notify):
-    folder=Path(folder);folder.mkdir(parents=True,exist_ok=True)
-    notify(5,"planning")
-    scenes,sources=plan(topic)
-    data={"topic":topic,"scenes":scenes,"sources":sources}
+def saved_voice_synthesizer(folder):
+    """Memoize only verified, verbatim Fenrir clips held inside one private job."""
+    directory=Path(folder)/"voice-clips"
+    directory.mkdir(mode=0o700,exist_ok=True)
+    def synthesize(text, output):
+        key=hashlib.sha256((MODEL+"\0Fenrir\0"+text).encode()).hexdigest()
+        saved=directory/(key+".wav")
+        try:
+            raw=saved.read_bytes()
+            validate_wav(raw)
+            Path(output).write_bytes(raw)
+            return
+        except (OSError, ValueError):
+            pass
+        generate_narration(text,output)
+        raw=Path(output).read_bytes()
+        validate_wav(raw)
+        temp=saved.with_suffix(".tmp")
+        temp.write_bytes(raw)
+        temp.replace(saved)
+    return synthesize
+
+
+def produce(topic,folder,notify,*,resume_voice=False):
+    folder=Path(folder);folder.mkdir(mode=0o700,parents=True,exist_ok=True)
     plan_path=folder/"plan.json"
-    plan_path.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
+    if resume_voice:
+        data=json.loads(plan_path.read_text(encoding="utf-8"))
+        if data.get("topic") != topic:
+            raise RuntimeError("موضوع المهمة المحفوظة لا يطابق الطلب.")
+        scenes=data["scenes"]
+    else:
+        notify(5,"planning")
+        scenes,sources=plan(topic)
+        data={"topic":topic,"scenes":scenes,"sources":sources,"render_seed":0}
+        plan_path.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
     notify(20,"voice")
-    duration,scene_frames=narrate_scenes(scenes,folder/"voice.wav",generate_narration,
+    duration,scene_frames=narrate_scenes(scenes,folder/"voice.wav",saved_voice_synthesizer(folder),
                                        lambda n:notify(20+3*n,"voice"))
     data["timing"]={"source":"measured_pcm","fps":FPS,"scene_frames":scene_frames}
     plan_path.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
     notify(40,"rendering")
     render(scenes,prepare_visuals(scenes,folder),folder/"voice.wav",duration,folder/"draft.mp4",
-           lambda p:notify(p,"rendering"),random.randrange(5),scene_frames=scene_frames)
+           lambda p:notify(p,"rendering"),data["render_seed"],scene_frames=scene_frames)
     notify(85,"reviewing")
     report=review(folder/"draft.mp4",topic,scenes)
     (folder/"review.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
@@ -675,8 +757,9 @@ if __name__=="__main__":
     if a.produce_dir:
         if not a.topic: p.error("--produce-dir requires --topic")
         if a.produce_dir.exists(): p.error("--produce-dir must be a new directory")
-        if not all(os.environ.get(k,"").strip() for k in ("GROQ_API_KEY","GEMINI_API_KEY")):
-            p.error("Set GROQ_API_KEY and GEMINI_API_KEY in your server environment.")
+        needed = ("GEMINI_API_KEY",) if writer_provider() == "gemini" else ("GROQ_API_KEY", "GEMINI_API_KEY")
+        if not all(os.environ.get(k, "").strip() for k in needed):
+            p.error("Configure the selected writer API key and GEMINI_API_KEY on the server.")
         a.produce_dir.mkdir(parents=True,mode=0o700)
         result=produce(a.topic,a.produce_dir,lambda percent,stage: print(percent,stage,flush=True))
         print(json.dumps(result,ensure_ascii=False,indent=2))
