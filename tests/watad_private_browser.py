@@ -16,6 +16,13 @@ for ident in (paused, unrelated):
     (folder/"plan.json").write_text(json.dumps({"topic":"اختبار بدون استهلاك حصة"}))
     (folder/"voice-limited").touch()
 
+review_job = "d"*32
+folder = watad_motion.ROOT/review_job
+folder.mkdir()
+(folder/"plan.json").write_text(json.dumps({"topic":"اختبار المراجعة"}))
+(folder/"draft.mp4").write_bytes(b"unreleased fixture")
+(folder/"review.json").write_text(json.dumps({"pass":False,"review_status":"unavailable","criteria":{},
+                                              "technical":{"errors":[]},"reason":"Fixture"}))
 sock=socket.socket()
 sock.bind(("127.0.0.1",0))
 url="http://127.0.0.1:"+str(sock.getsockname()[1])
@@ -86,6 +93,22 @@ with sync_playwright() as p:
         finally:
             context.close()
     print("PHONE UI: linked paused job resumes itself in fresh and stale-storage browsers")
+    page=browser.new_page(viewport={"width":390,"height":844},is_mobile=True,
+        http_credentials={"username":"modrek","password":pw})
+    page.add_init_script(f"localStorage.setItem('watadMotionJob', '{unrelated}')")
+    calls=[]
+    def review_retry(route):
+        calls.append((route.request.method, route.request.url.removeprefix(url)))
+        route.fulfill(status=429,json={"error":"اختبار انتظار إعادة المراجعة"})
+    page.route("**/retry-review",review_retry)
+    page.goto(url+"/motion?job="+review_job)
+    page.locator("#retryReview").wait_for(state="visible")
+    assert page.locator("#retryVoice").is_hidden()
+    assert page.locator("#result").is_hidden()
+    page.locator("#retryReview").click()
+    page.get_by_text("اختبار انتظار إعادة المراجعة",exact=True).wait_for(timeout=3000)
+    assert calls==[("POST",f"/motion/jobs/{review_job}/retry-review")],calls
+    print("PHONE UI: unavailable review retries only the linked job and leaves download hidden")
     browser.close()
 srv.should_exit=True
 th.join(timeout=5)

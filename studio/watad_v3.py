@@ -669,56 +669,61 @@ def produce(topic,folder,notify,*,resume_voice=False):
     if report["pass"]: (folder/"draft.mp4").replace(folder/"final.mp4")
     return report
 
-def retry_latest_review(topic=None):
-    root=Path("/MoneyPrinterTurbo/storage/watad-v3")
-    candidates=[]
-    for draft in root.glob("*/draft.mp4"):
-        if not re.fullmatch(r"[a-f0-9]{32}",draft.parent.name): continue
-        try:
-            old=json.loads((draft.parent/"review.json").read_text(encoding="utf-8"))
-            if old.get("pass") is not False or old.get("criteria"): continue
-            if old.get("technical",{}).get("errors"): continue
-            if not (draft.parent/"plan.json").is_file(): continue
-            candidates.append(draft)
-        except (OSError,ValueError,TypeError): continue
-    if not candidates: raise RuntimeError("No saved draft with an unavailable review")
-    draft=max(candidates,key=lambda p:p.stat().st_mtime)
-    folder=draft.parent
-    plan_data=json.loads((folder/"plan.json").read_text(encoding="utf-8"))
-    scenes=plan_data["scenes"]
-    original_topic=plan_data.get("topic") or topic
-    if not original_topic: raise RuntimeError("Supply original topic using --topic")
-    print("REVIEWING SAVED DRAFT:",folder.name,flush=True)
-    report=review(draft,original_topic,scenes)
-    tmp=folder/"review.tmp"
-    tmp.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
-    tmp.replace(folder/"review.json")
-    if report.get("pass") is True: draft.replace(folder/"final.mp4")
-    print(json.dumps({"status":report.get("review_status","rejected"),"reason":report.get("reason"),"model":report.get("review_model"),"attempts":report.get("review_attempts"),"criteria":report.get("criteria")},ensure_ascii=False,indent=2),flush=True)
-    host=os.environ.get("CODESPACE_NAME","")+"-8080."+os.environ.get("GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN","app.github.dev")
-    print("REVIEW LINK: https://"+host+"/motion?job="+folder.name,flush=True)
+def job_folder(job, root=None):
+    if not re.fullmatch(r"[a-f0-9]{32}", job):
+        raise ValueError("Supply the exact 32-character job ID")
+    root = Path(root if root is not None else os.environ.get(
+        "WATAD_JOB_ROOT", "/MoneyPrinterTurbo/storage/watad-v3"))
+    folder = root / job
+    if folder.is_symlink():
+        raise ValueError("Job directory cannot be a symlink")
+    return folder
 
-def revise_latest():
-    """Render a new visual revision using the same script, sources and voice.
-    Preserve the rejected original and its review; no score reuse or regrading.
-    """
+def review_unavailable(report):
+    return (isinstance(report, dict) and report.get("pass") is False
+            and report.get("review_status") == "unavailable" and not report.get("criteria")
+            and isinstance(report.get("technical"), dict) and report["technical"].get("errors") == [])
+
+def retry_saved_review(job, root=None):
+    """Review only the already-voiced export for an explicitly selected job."""
+    folder = job_folder(job, root)
+    draft = folder / "draft.mp4"
+    report_path = folder / "review.json"
+    plan_path = folder / "plan.json"
+    final = folder / "final.mp4"
+    if final.exists() or not all(p.is_file() and not p.is_symlink() for p in (draft, report_path, plan_path)):
+        raise ValueError("No eligible saved draft")
+    previous = json.loads(report_path.read_text(encoding="utf-8"))
+    if not review_unavailable(previous):
+        raise ValueError("Only an unavailable review can be retried")
+    data = json.loads(plan_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("Invalid saved plan")
+    topic, scenes = data.get("topic"), data.get("scenes")
+    if (not isinstance(topic, str) or not topic.strip() or not isinstance(scenes, list) or len(scenes) != 5
+            or any(not isinstance(scene, dict) or not isinstance(scene.get("narration"), str)
+                   or not scene["narration"].strip() for scene in scenes)):
+        raise ValueError("Invalid saved plan")
+    result = review(draft, topic, scenes)
+    tmp = report_path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    if result.get("pass") is True and result.get("review_status") == "passed":
+        draft.replace(final)
+    tmp.replace(report_path)
+    return result
+
+def revise_saved(job, root=None):
+    """Render an explicitly selected rejected draft using its original voice."""
     import uuid
-    root=Path("/MoneyPrinterTurbo/storage/watad-v3")
-    candidates=[]
+    old = job_folder(job, root)
+    root = old.parent
+    report = json.loads((old/"review.json").read_text(encoding="utf-8"))
     visual={"lighting_color","motion","transitions","identity","composition","image_relevance","arabic_typography"}
-    for draft in root.glob("*/draft.mp4"):
-        if not re.fullmatch(r"[a-f0-9]{32}",draft.parent.name): continue
-        try:
-            report=json.loads((draft.parent/"review.json").read_text(encoding="utf-8"))
-            failures=set(report.get("failed",[]))
-            if report.get("pass") is not False or report.get("review_status")!="rejected": continue
-            if not failures or not failures.issubset(visual): continue
-            if report.get("technical",{}).get("errors"): continue
-            if not (draft.parent/"voice.wav").is_file() or not (draft.parent/"plan.json").is_file(): continue
-            candidates.append(draft)
-        except (OSError,ValueError,TypeError): continue
-    if not candidates: raise RuntimeError("No rejected visual-only draft suitable for revision")
-    old=max(candidates,key=lambda p:p.stat().st_mtime).parent
+    failures=set(report.get("failed",[]))
+    if (report.get("pass") is not False or report.get("review_status")!="rejected"
+            or not failures or not failures.issubset(visual) or report.get("technical",{}).get("errors")
+            or not all((old/file).is_file() for file in ("draft.mp4","voice.wav","plan.json"))):
+        raise ValueError("No rejected visual-only draft suitable for revision")
     data=json.loads((old/"plan.json").read_text(encoding="utf-8"))
     topic=data.get("topic")
     if not topic: raise RuntimeError("Original topic not recorded; revision cannot be safely compared")
@@ -768,15 +773,18 @@ if __name__=="__main__":
     mode=p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--seed",action="store_true")
     mode.add_argument("--self-test",action="store_true")
-    mode.add_argument("--retry-review",action="store_true")
-    mode.add_argument("--revise-latest",action="store_true")
+    mode.add_argument("--retry-review", metavar="JOB_ID", help="Retry only a selected saved review. Stop the web worker before operator recovery.")
+    mode.add_argument("--revise-job", metavar="JOB_ID", help="Visually revise a selected rejected job without regenerating its voice.")
     mode.add_argument("--produce-dir",type=Path,help="Render one topic into a new private local directory.")
     p.add_argument("--topic")
     a=p.parse_args()
     if a.seed: seed()
     if a.self_test: self_test()
-    if a.retry_review: retry_latest_review(a.topic)
-    if a.revise_latest: revise_latest()
+    if a.retry_review:
+        result=retry_saved_review(a.retry_review)
+        print("Review status:",result.get("review_status"))
+        sys.exit(0 if result.get("review_status")=="passed" else 2)
+    if a.revise_job: revise_saved(a.revise_job)
     if a.produce_dir:
         if not a.topic: p.error("--produce-dir requires --topic")
         if a.produce_dir.exists(): p.error("--produce-dir must be a new directory")

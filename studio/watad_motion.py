@@ -288,6 +288,19 @@ def worker(job,topic,resume_voice=False):
     finally:
         with LOCK: ACTIVE=None
 
+def review_worker(job):
+    global ACTIVE
+    try:
+        from watad_v3 import retry_saved_review
+        retry_saved_review(job, ROOT)
+    except Exception:
+        update(job,state=-1,stage="review_unavailable",review_retry_error=True)
+    finally:
+        with LOCK:
+            if JOBS.get(job,{}).get("state")==4:
+                JOBS.pop(job,None)
+            ACTIVE=None
+
 def completed_state(job):
     folder=ROOT/job
     if (folder/"voice-limited").is_file() and (folder/"plan.json").is_file():
@@ -295,17 +308,24 @@ def completed_state(job):
                 "error":"Google بلغ حد طلبات الصوت. كمّل هالفيديو بعد تجدد الحصة؛ المقاطع المكتملة محفوظة."}
     try:
         review=json.loads((ROOT/job/"review.json").read_text(encoding="utf-8"))
+        if not isinstance(review,dict): return {}
         if review.get("pass") is True and (ROOT/job/"final.mp4").is_file():
             return {"state":1,"progress":100,"stage":"done","review":review,"video":f"/motion/files/{job}/final.mp4"}
         if review.get("review_status")=="unavailable" or (not review.get("criteria") and str(review.get("reason","")).startswith("Gemini review HTTP")):
-            return {"state":-1,"progress":100,"stage":"review_unavailable","review":review,"error":"الفيديو محفوظ، لكن التقييم غير متاح. لم يحصل على درجة بعد."}
+            from watad_v3 import review_unavailable
+            recoverable = (review_unavailable(review) and not folder.is_symlink()
+                           and all((folder/file).is_file() and not (folder/file).is_symlink()
+                                   for file in ("draft.mp4","plan.json","review.json"))
+                           and not (folder/"final.mp4").exists())
+            return {"state":-1,"progress":100,"stage":"review_unavailable","review":review,
+                    "retry_review":recoverable,"error":"الفيديو محفوظ، لكن التقييم غير متاح. لم يحصل على درجة بعد."}
         return {"state":-1,"progress":100,"stage":"rejected","review":review,"error":"الفيديو لم يجتز مراجعة الجودة"}
     except (OSError,ValueError,TypeError):
         return {}
 
 HTML="""<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>وتد تك | WATAD TECH</title><style>
 *{box-sizing:border-box}body{background:#1c1c1c;color:#f6f6f4;margin:0;font:16px system-ui,sans-serif}main{max-width:740px;margin:0 auto;padding:24px}header{text-align:center;padding-top:12vh}header b{font-size:38px;color:#36cfb9}header div{font-size:18px;font-weight:700}header small{font-size:11px;letter-spacing:4px}h1{text-align:center;font-size:clamp(28px,6vw,42px);margin:34px 0}form{background:#292929;border:1px solid #444;border-radius:22px;padding:15px}textarea{width:100%;height:108px;border:0;resize:vertical;outline:0;background:none;color:inherit;font:inherit;padding:10px}footer{display:flex;justify-content:space-between;align-items:center;color:#aaa}button{cursor:pointer;border:0;border-radius:100%;background:#36cfb9;color:#142e2a;min-height:46px;padding:0 16px;border-radius:12px;font-size:16px;font-weight:700}button:disabled{opacity:.5}section{margin:24px 0}progress{width:100%;accent-color:#36cfb9}video{display:block;width:100%;max-height:65vh;background:#111;border-radius:16px}a{color:#36cfb9}small{color:#aaa}#msg{overflow-wrap:anywhere}
-</style><main><header><b>W</b><div>وتد تك</div><small>WATAD TECH</small></header><p><a href="/">رجوع إلى واجهة وتد</a></p><h1>إنتاج فيديو بصوت عراقي</h1><p>اكتب موضوعك. وتد يكتب السكربت، يخطط المشاهد، يولّد صوت Google Fenrir ويفحص الفيديو بعد الرندر.</p><form id="form"><textarea id="topic" required maxlength="1200" placeholder="اكتب فكرتك هنا..."></textarea><footer><span>فيديو عمودي · MP4</span><button id="go" type="submit">إنتاج الفيديو</button></footer></form><section id="status" hidden><p id="msg" role="status"></p><progress id="progress" max="100" value="0"></progress><p><button id="retryVoice" type="button" hidden>كمّل الصوت بعد تجدد الحصة</button></p></section><section id="review" hidden><h3>نتيجة مراجعة الجودة الآلية</h3><div id="scores"></div><small>تقييم آلي للفيديو المصدّر، وليس ضمانًا لجودة بشرية 9/10.</small></section><section id="result" hidden><video id="video" controls playsinline></video><p><a id="download" download="watad.mp4">تحميل الفيديو</a> · <a id="sources">مصادر الصور</a></p></section><p><small>WATAD V3 · Fenrir · GSAP · Three.js</small></p></main><script>
+</style><main><header><b>W</b><div>وتد تك</div><small>WATAD TECH</small></header><p><a href="/">رجوع إلى واجهة وتد</a></p><h1>إنتاج فيديو بصوت عراقي</h1><p>اكتب موضوعك. وتد يكتب السكربت، يخطط المشاهد، يولّد صوت Google Fenrir ويفحص الفيديو بعد الرندر.</p><form id="form"><textarea id="topic" required maxlength="1200" placeholder="اكتب فكرتك هنا..."></textarea><footer><span>فيديو عمودي · MP4</span><button id="go" type="submit">إنتاج الفيديو</button></footer></form><section id="status" hidden><p id="msg" role="status"></p><progress id="progress" max="100" value="0"></progress><p><button id="retryVoice" type="button" hidden>كمّل الصوت بعد تجدد الحصة</button> <button id="retryReview" type="button" hidden>أعد مراجعة الفيديو المحفوظ</button></p></section><section id="review" hidden><h3>نتيجة مراجعة الجودة الآلية</h3><div id="scores"></div><small>تقييم آلي للفيديو المصدّر، وليس ضمانًا لجودة بشرية 9/10.</small></section><section id="result" hidden><video id="video" controls playsinline></video><p><a id="download" download="watad.mp4">تحميل الفيديو</a> · <a id="sources">مصادر الصور</a></p></section><p><small>WATAD V3 · Fenrir · GSAP · Three.js</small></p></main><script>
 let csrf="__MODREK_CSRF_TOKEN__"; const $=s=>document.getElementById(s);let busy=false, displayedJob=null;
 const JOB_KEY="watadMotionJob", jobId=id=>/^[a-f0-9]{32}$/.test(id||"");
 function storedJob(){try{return localStorage.getItem(JOB_KEY)}catch{return null}}
@@ -339,11 +359,12 @@ $("progress").value=d.progress||0;show(d.state===4&&d.stage==="planning"
  ? "كتابة السيناريو: بانتظار Google ("+Math.floor((Date.now()-openedAt)/1000)+" ث)"
  : (labels[d.stage]||d.stage)+" — "+d.progress+"%");
 if(d.review){$("review").hidden=false;$("scores").replaceChildren();for(const [k,v] of Object.entries(d.review.criteria||{})){const p=document.createElement("p");p.textContent=k+": "+(v.source==="audit"&&v.passed?"اجتاز الفحص التقني":v.score===null?"غير مقيّم":v.score+"/10")+" — "+v.evidence+" ("+(v.timestamps||[]).join(", ")+")";$("scores").append(p)}if(d.review.reason){const p=document.createElement("p");p.textContent=d.review.reason;$("scores").append(p)}}
-if(d.state===-1){$("result").hidden=true;$("retryVoice").hidden=!d.retry_voice;if(!d.retry_voice)clearJob(id);throw Error(d.error||"فشل الإنتاج")}
+if(d.state===-1){$("result").hidden=true;$("retryVoice").hidden=!d.retry_voice;$("retryReview").hidden=!d.retry_review;if(!d.retry_voice&&!d.retry_review)clearJob(id);throw Error(d.error||"فشل الإنتاج")}
 if(d.state===1){$("video").src=d.video;$("download").href=d.video+"?download=1";$("sources").href="/motion/files/"+id+"/plan.json";$("result").hidden=false;if(d.graphic_scenes)show("الفيديو جاهز — "+d.graphic_scenes+" مشهد برسوم بديلة");return}
 await pause(4000)}show("المهمة مستمرة؛ حدّث الصفحة لمتابعتها.")}catch(e){show(e.message)}finally{lock(false)}}
-$("retryVoice").onclick=async ()=>{const id=displayedJob;if(busy||!jobId(id))return;lock(true);$("retryVoice").hidden=true;try{await req("/motion/jobs/"+id+"/resume-voice",{method:"POST"});await follow(id)}catch(e){$("retryVoice").hidden=false;show(e.message);lock(false)}};
-$("form").onsubmit=async e=>{e.preventDefault();if(busy)return;lock(true);$("retryVoice").hidden=true;$("result").hidden=true;$("review").hidden=true;$("progress").value=0;show("بدء الإنتاج…");try{let d=await req("/motion/jobs",{method:"POST",body:JSON.stringify({topic:$("topic").value.trim()})});rememberJob(d.id);await follow(d.id)}catch(e){show(e.message);lock(false)}};
+function retry(button,action){$(button).onclick=async ()=>{const id=displayedJob;if(busy||!jobId(id))return;lock(true);$(button).hidden=true;try{await req("/motion/jobs/"+id+"/"+action,{method:"POST"});await follow(id)}catch(e){$(button).hidden=false;show(e.message);lock(false)}}}
+retry("retryVoice","resume-voice");retry("retryReview","retry-review");
+$("form").onsubmit=async e=>{e.preventDefault();if(busy)return;lock(true);$("retryVoice").hidden=true;$("retryReview").hidden=true;$("result").hidden=true;$("review").hidden=true;$("progress").value=0;show("بدء الإنتاج…");try{let d=await req("/motion/jobs",{method:"POST",body:JSON.stringify({topic:$("topic").value.trim()})});rememberJob(d.id);await follow(d.id)}catch(e){show(e.message);lock(false)}};
 const fromLink=new URLSearchParams(location.search).get("job");
 const last=jobId(fromLink)?fromLink:storedJob();if(jobId(last))follow(last);
 </script></html>"""
@@ -407,10 +428,33 @@ async def route(scope,receive,send,csrf):
                     JOBS[job]={"state":4,"progress":20,"stage":"voice"}
                     threading.Thread(target=worker,args=(job,topic,True),daemon=True).start()
                     response=JSONResponse({"id":job},status_code=202)
+    elif req.method=="POST" and (m:=re.fullmatch(r"/motion/jobs/([a-f0-9]{32})/retry-review",path)):
+        job=m.group(1)
+        with LOCK:
+            if ACTIVE:
+                response=JSONResponse({"error":"أكو فيديو قيد الإنتاج."},status_code=409)
+            elif not completed_state(job).get("retry_review"):
+                response=JSONResponse({"error":"هالمهمة ما بيها مسودة مؤهلة لإعادة المراجعة."},status_code=404)
+            elif time.time() - max((ROOT/job/file).stat().st_mtime for file in ("review.json","draft.mp4")) < 60:
+                response=JSONResponse({"error":"انتظر دقيقة على الأقل قبل إعادة المراجعة."},
+                                      status_code=429,headers={"Retry-After":"60"})
+            elif not os.environ.get("GEMINI_API_KEY","").strip():
+                response=JSONResponse({"error":"مفتاح Google AI Studio غير مضبوط."},status_code=503)
+            else:
+                ACTIVE=job
+                JOBS[job]={"state":4,"progress":85,"stage":"reviewing"}
+                threading.Thread(target=review_worker,args=(job,),daemon=True).start()
+                response=JSONResponse({"id":job},status_code=202)
     elif req.method=="GET" and (m:=re.fullmatch(r"/motion/jobs/([a-f0-9]{32})",path)):
         job=m.group(1)
         with LOCK: state=JOBS.get(job,{}).copy()
-        if not state or state.get("state")!=4: state=completed_state(job) or state
+        if not state or state.get("state")!=4:
+            disk=completed_state(job)
+            if state.get("review_retry_error"):
+                state.pop("review_retry_error",None)
+                if disk.get("stage")=="review_unavailable":
+                    disk["error"]="تعذّرت إعادة المراجعة. النتيجة ما حصلت على تقييم بعد."
+            state=disk or state
         response=JSONResponse(state or {"error":"المهمة غير موجودة أو توقفت بعد إعادة التشغيل"},status_code=200 if state else 404)
     elif req.method in ("GET","HEAD") and (m:=re.fullmatch(r"/motion/files/([a-f0-9]{32})/(final\.mp4|plan\.json)",path)):
         p=ROOT/m.group(1)/m.group(2)
