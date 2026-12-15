@@ -44,7 +44,7 @@ class ServerTests(unittest.TestCase):
 
     def test_mutation_and_job_start(self):
         html = self.client.get("/motion", **self.auth).text
-        token = re.search(r'const csrf="([A-Za-z0-9_-]+)"', html)[1]
+        token = re.search(r'let csrf="([A-Za-z0-9_-]+)"', html)[1]
         topic = {"topic": "طريقة إضافة ترجمة خارجية في VLC"}
         post = lambda headers, data=topic: self.client.post("/motion/jobs", **self.auth, headers=headers, json=data)
         self.assertEqual(post({}).status_code, 403)
@@ -52,6 +52,12 @@ class ServerTests(unittest.TestCase):
         headers = {"Origin":ORIGIN, "X-Modrek-CSRF":token}
         self.assertEqual(post(headers).status_code,503)
         self.assertEqual(post(headers, {"topic":"a"*10000}).status_code,400)
+        self.assertEqual(post({**headers,"Origin":"null"}).status_code,403)
+        self.assertEqual(post({**headers,"Origin":"null","Sec-Fetch-Site":"cross-site"}).status_code,403)
+        self.assertEqual(post({**headers,"Origin":"null","Sec-Fetch-Site":"same-origin"}).status_code,503)
+        self.assertEqual(post({**headers,"Origin":"https://evil.example","Sec-Fetch-Site":"same-origin"}).status_code,403)
+        self.assertEqual(post({**headers,"X-Modrek-CSRF":"wrong","Sec-Fetch-Site":"same-origin"}).json()["code"],"csrf_expired")
+        self.assertEqual(self.client.get("/motion", **self.auth).headers["Referrer-Policy"],"same-origin")
         with patch.dict(os.environ, {"GEMINI_API_KEY":"fake-for-mock"}), patch.object(watad_motion, "ACTIVE", None), patch.object(watad_motion, "JOBS", {}):
             with patch.object(watad_motion.threading, "Thread") as thread:
                 r = post(headers)
@@ -64,7 +70,7 @@ class ServerTests(unittest.TestCase):
 
     def test_resume_rate_limited_job_without_replanning(self):
         html = self.client.get("/motion", **self.auth).text
-        token = re.search(r'const csrf="([A-Za-z0-9_-]+)"', html)[1]
+        token = re.search(r'let csrf="([A-Za-z0-9_-]+)"', html)[1]
         headers = {"Origin":ORIGIN, "X-Modrek-CSRF":token}
         job = "b"*32
         with tempfile.TemporaryDirectory() as work, patch.dict(os.environ, {"GEMINI_API_KEY":"fake-quota"}):

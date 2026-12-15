@@ -15,7 +15,7 @@ import watad_motion
 
 REPO = Path(__file__).resolve().parents[1]
 PRIVATE = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
-           "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY"}
+           "Referrer-Policy": "same-origin", "X-Frame-Options": "DENY"}
 
 
 def configuration():
@@ -32,7 +32,22 @@ def configuration():
     origins.update({f"http://127.0.0.1:{port}", f"http://localhost:{port}"})
     if name := os.environ.get("CODESPACE_NAME"):
         origins.add(f"https://{name}-{port}.app.github.dev")
+        # The private port tunnel may represent its own forwarding hop as HTTPS loopback.
+        origins.update({f"https://localhost:{port}", f"https://127.0.0.1:{port}"})
     return password, origins
+
+
+def valid_origin(headers, origins):
+    site = headers.get("sec-fetch-site")
+    origin = headers.get("origin")
+    # Fetch Metadata is browser-controlled; reject explicitly cross-origin writes.
+    if site is not None and site != "same-origin":
+        return False
+    if origin == "null":
+        # Some private webviews suppress Origin. They must still confirm same-origin
+        # browsing, Basic Auth, and a fresh synchronizer token before any mutation.
+        return site == "same-origin"
+    return origin is None or origin in origins
 
 
 def create_app(password, origins):
@@ -64,11 +79,14 @@ def create_app(password, origins):
         elif not hmac.compare_digest(incoming.get("authorization", "").encode(), expected):
             response = Response("Authentication required", status_code=401,
                                 headers={"WWW-Authenticate": 'Basic realm="WATAD", charset="UTF-8"'})
-        elif method not in {"GET", "HEAD"} and (
-            not hmac.compare_digest(incoming.get("x-modrek-csrf", "").encode(), csrf.encode()) or
-            (incoming.get("origin") is not None and incoming.get("origin") not in origins)
+        elif method not in {"GET", "HEAD"} and not valid_origin(incoming, origins):
+            response = JSONResponse({"error": "افتح رابط وتد الخاص مباشرة بمتصفحك وحاول مجدداً.",
+                                     "code": "request_origin"}, status_code=403)
+        elif method not in {"GET", "HEAD"} and not hmac.compare_digest(
+            incoming.get("x-modrek-csrf", "").encode(), csrf.encode()
         ):
-            response = JSONResponse({"error": "حدّث صفحة الاستوديو وحاول مجدداً."}, status_code=403)
+            response = JSONResponse({"error": "انتهت جلسة الصفحة. حدّث صفحة الاستوديو وحاول مجدداً.",
+                                     "code": "csrf_expired"}, status_code=403)
         elif path == "/motion" or path.startswith("/motion/"):
             return await watad_motion.route(scope, receive, private_send, csrf)
         elif path in {"/", "/modrek.html"} and method in {"GET", "HEAD"}:

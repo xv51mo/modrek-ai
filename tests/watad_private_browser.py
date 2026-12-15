@@ -20,7 +20,12 @@ sock=socket.socket()
 sock.bind(("127.0.0.1",0))
 url="http://127.0.0.1:"+str(sock.getsockname()[1])
 pw="fixture-browser-auth"
-app=create_app(pw,{url})
+protected_app=create_app(pw,{url})
+first_post=[]
+async def app(scope, receive, send):
+    if scope.get("method")=="POST" and scope.get("path")=="/motion/jobs":
+        first_post.append({k:v for k,v in scope["headers"] if k in (b"origin",b"sec-fetch-site")})
+    await protected_app(scope,receive,send)
 srv=uvicorn.Server(uvicorn.Config(app,log_level="error",lifespan="off"))
 th=threading.Thread(target=lambda:srv.run(sockets=[sock]),daemon=True)
 th.start()
@@ -45,11 +50,21 @@ with sync_playwright() as p:
     page.locator("#go").click()
     page.get_by_text("مفتاح Google AI Studio غير مضبوط",exact=False).wait_for(state="visible")
     assert page.locator("#result").is_hidden()
+    assert first_post[-1]=={b"origin":url.encode(),b"sec-fetch-site":b"same-origin"}, first_post[-1]
     print("PHONE UI: same-origin discovery, private motion and honest missing-Google state PASS")
-    page.route("**/motion/jobs",lambda route:route.fulfill(status=202,json={"id":paused}))
+    submit_headers=[]
+    def emulate_restarted_server(route):
+        submit_headers.append(route.request.all_headers())
+        if len(submit_headers)==1:
+            route.fulfill(status=403,json={"code":"csrf_expired","error":"stale test token"})
+        else:
+            route.fulfill(status=202,json={"id":paused})
+    page.route("**/motion/jobs",emulate_restarted_server)
     page.locator("#go").click()
     page.wait_for_url("**/motion?job="+paused)
     page.locator("#retryVoice").wait_for(state="visible")
+    assert len(submit_headers)==2, "Expected one retry for a pre-submit token rejection"
+    assert all(h.get("x-modrek-csrf") for h in submit_headers)
     for remembered in (None, unrelated):
         context=browser.new_context(viewport={"width":390,"height":844},is_mobile=True,
             http_credentials={"username":"modrek","password":pw})

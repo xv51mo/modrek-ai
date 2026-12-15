@@ -306,7 +306,7 @@ def completed_state(job):
 HTML="""<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>وتد تك | WATAD TECH</title><style>
 *{box-sizing:border-box}body{background:#1c1c1c;color:#f6f6f4;margin:0;font:16px system-ui,sans-serif}main{max-width:740px;margin:0 auto;padding:24px}header{text-align:center;padding-top:12vh}header b{font-size:38px;color:#36cfb9}header div{font-size:18px;font-weight:700}header small{font-size:11px;letter-spacing:4px}h1{text-align:center;font-size:clamp(28px,6vw,42px);margin:34px 0}form{background:#292929;border:1px solid #444;border-radius:22px;padding:15px}textarea{width:100%;height:108px;border:0;resize:vertical;outline:0;background:none;color:inherit;font:inherit;padding:10px}footer{display:flex;justify-content:space-between;align-items:center;color:#aaa}button{cursor:pointer;border:0;border-radius:100%;background:#36cfb9;color:#142e2a;min-height:46px;padding:0 16px;border-radius:12px;font-size:16px;font-weight:700}button:disabled{opacity:.5}section{margin:24px 0}progress{width:100%;accent-color:#36cfb9}video{display:block;width:100%;max-height:65vh;background:#111;border-radius:16px}a{color:#36cfb9}small{color:#aaa}#msg{overflow-wrap:anywhere}
 </style><main><header><b>W</b><div>وتد تك</div><small>WATAD TECH</small></header><p><a href="/">رجوع إلى واجهة وتد</a></p><h1>إنتاج فيديو بصوت عراقي</h1><p>اكتب موضوعك. وتد يكتب السكربت، يخطط المشاهد، يولّد صوت Google Fenrir ويفحص الفيديو بعد الرندر.</p><form id="form"><textarea id="topic" required maxlength="1200" placeholder="اكتب فكرتك هنا..."></textarea><footer><span>فيديو عمودي · MP4</span><button id="go" type="submit">إنتاج الفيديو</button></footer></form><section id="status" hidden><p id="msg" role="status"></p><progress id="progress" max="100" value="0"></progress><p><button id="retryVoice" type="button" hidden>كمّل الصوت بعد تجدد الحصة</button></p></section><section id="review" hidden><h3>نتيجة مراجعة الجودة الآلية</h3><div id="scores"></div><small>تقييم آلي للفيديو المصدّر، وليس ضمانًا لجودة بشرية 9/10.</small></section><section id="result" hidden><video id="video" controls playsinline></video><p><a id="download" download="watad.mp4">تحميل الفيديو</a> · <a id="sources">مصادر الصور</a></p></section><p><small>WATAD V3 · Fenrir · GSAP · Three.js</small></p></main><script>
-const csrf="__MODREK_CSRF_TOKEN__", $=s=>document.getElementById(s);let busy=false, displayedJob=null;
+let csrf="__MODREK_CSRF_TOKEN__"; const $=s=>document.getElementById(s);let busy=false, displayedJob=null;
 const JOB_KEY="watadMotionJob", jobId=id=>/^[a-f0-9]{32}$/.test(id||"");
 function storedJob(){try{return localStorage.getItem(JOB_KEY)}catch{return null}}
 function rememberJob(id){
@@ -318,7 +318,21 @@ function clearJob(id){try{if(storedJob()===id)localStorage.removeItem(JOB_KEY)}c
 const labels={planning:"كتابة السيناريو",voice:"توليد صوت Fenrir",photos:"جلب الصور",rendering:"المونتاج والتحريك",reviewing:"مراجعة بصرية وصوتية",review_unavailable:"التقييم غير متاح",rejected:"لم يجتز الجودة",done:"اجتاز المراجعة الآلية"};
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 function lock(v){busy=v;$("go").disabled=v}
-async function req(url,opts={}){const r=await fetch(url,{...opts,cache:"no-store",credentials:"same-origin",headers:{"Content-Type":"application/json","X-MODREK-CSRF":csrf}});const d=await r.json();if(!r.ok){const e=Error(d.error||"HTTP "+r.status);e.status=r.status;throw e}return d}
+async function req(url,opts={},refresh=true){
+ const r=await fetch(url,{...opts,cache:"no-store",mode:"same-origin",referrerPolicy:"same-origin",credentials:"same-origin",headers:{"Content-Type":"application/json","X-MODREK-CSRF":csrf}});
+ const d=await r.json();
+ if(!r.ok){
+   if(refresh&&opts.method==="POST"&&r.status===403&&d.code==="csrf_expired"){
+     const page=await fetch("/motion",{cache:"no-store",mode:"same-origin",referrerPolicy:"same-origin",credentials:"same-origin",redirect:"error"});
+     if(page.ok){
+       const token=(await page.text()).match(/let csrf="([A-Za-z0-9_-]{40,60})"/);
+       if(token){csrf=token[1];return req(url,opts,false)}
+     }
+   }
+   const e=Error(d.error||"HTTP "+r.status);e.status=r.status;throw e;
+ }
+ return d;
+}
 function show(s){$("status").hidden=false;$("msg").textContent=s}
 async function follow(id){if(!jobId(id))return;displayedJob=id;lock(true);try{for(let i=0;i<360;i++){let d;try{d=await req("/motion/jobs/"+id)}catch(e){if(e.status===404){clearJob(id);throw e}if(i>5)throw e;show("إعادة الاتصال…");await pause(4000);continue}
 $("progress").value=d.progress||0;show((labels[d.stage]||d.stage)+" — "+d.progress+"%");
