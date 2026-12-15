@@ -1,11 +1,33 @@
 """Technical audit + evidence-based release gate. Never invent aesthetic scores."""
-import argparse, hashlib, json, math, subprocess, sys
+import argparse, hashlib, json, math, re, subprocess, sys
 from fractions import Fraction
 from pathlib import Path
 
 CRITERIA = ("concept","image_relevance","arabic_typography","composition",
             "lighting_color","motion","transitions","pacing_hook","narration",
             "av_sync","identity","technical_export")
+
+def encoded_levels(video):
+    """Measure the actual encoded audio, not the input WAV or limiter setting."""
+    p=subprocess.run(["ffmpeg","-hide_banner","-nostats","-i",str(video),
+                      "-map","0:a:0","-af","ebur128=peak=true","-f","null","-"],
+                     capture_output=True,text=True,timeout=120)
+    if p.returncode: return {}
+    summary=p.stderr.rsplit("Summary:",1)[-1]
+    loud=re.search(r"\bI:\s*(-?[\d.]+)\s+LUFS",summary)
+    peak=re.search(r"\bPeak:\s*(-?[\d.]+)\s+dBFS",summary)
+    if not loud or not peak: return {}
+    return {"integrated_lufs":float(loud.group(1)),"true_peak_dbtp":float(peak.group(1))}
+
+
+def black_sections(video):
+    p=subprocess.run(["ffmpeg","-hide_banner","-nostats","-i",str(video),"-an",
+                      "-vf","blackdetect=d=0.03:pix_th=0.14:pic_th=0.995","-f","null","-"],
+                     capture_output=True,text=True,timeout=120)
+    if p.returncode: return None
+    return [{"start":float(a),"end":float(b)} for a,b in
+            re.findall(r"black_start:([0-9.]+) black_end:([0-9.]+)",p.stderr)]
+
 
 def audit(video):
     info=json.loads(subprocess.check_output([
@@ -26,10 +48,18 @@ def audit(video):
         errors.append("Audio/video duration differs by more than 150ms")
     result=subprocess.run(["ffmpeg","-v","error","-xerror","-i",str(video),"-map","0:v:0","-map","0:a:0","-f","null","-"],capture_output=True)
     if result.returncode: errors.append("Full decode failed")
+    blanks=black_sections(video) if v else None
+    if blanks is None: errors.append("Blank-frame inspection failed")
+    elif blanks: errors.append("Unexpected near-black section in encoded video")
+    levels=encoded_levels(video) if a else {}
+    if not levels or levels["integrated_lufs"]<=-65:
+        errors.append("Audio is silent or post-encode loudness could not be measured")
+    elif levels["true_peak_dbtp"]>-1:
+        errors.append("Encoded audio true peak exceeds -1 dBTP")
     with video.open("rb") as f:
         sha=hashlib.file_digest(f,"sha256").hexdigest() if hasattr(hashlib,"file_digest") else hashlib.sha256(f.read()).hexdigest()
     return {"sha256":sha,"width":v.get("width"),"height":v.get("height"),"fps":fps,
-            "duration":duration,"audio_codec":a.get("codec_name"),"errors":errors}
+            "duration":duration,"audio_codec":a.get("codec_name"),"audio_levels":levels,"black_sections":blanks,"errors":errors}
 
 def check_review(review, report):
     failures=[]
