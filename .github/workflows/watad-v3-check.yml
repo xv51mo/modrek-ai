@@ -100,9 +100,40 @@ jobs:
         run: docker build -f studio/Dockerfile.watad -t watad-ci .
       - name: Verify health and prevent unauthenticated access
         run: |
-          docker run -d --rm --name watad-ci -p 127.0.0.1:8080:8080 -e MODREK_PASSWORD=ci-fixture-password-only watad-ci
-          trap 'docker stop watad-ci' EXIT
-          curl -fsS --retry 10 --retry-connrefused http://127.0.0.1:8080/health
-          test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/motion)" = 401
-          curl -fsS -u modrek:ci-fixture-password-only http://127.0.0.1:8080/motion/status | grep -q 'watad-motion'
-          curl -fsS -u modrek:ci-fixture-password-only http://127.0.0.1:8080/ | grep 'motion-entry.js' >/dev/null
+          set -euo pipefail
+          service=http://127.0.0.1:8080
+          name=watad-ci
+          fixture_password=ci-fixture-password-only
+          docker run -d --name "$name" -p 127.0.0.1:8080:8080 -e "MODREK_PASSWORD=$fixture_password" watad-ci
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          diagnose() {
+            docker inspect --format 'Runtime status={{.State.Status}} exit={{.State.ExitCode}} error={{.State.Error}}' "$name" >&2 || true
+            docker logs --tail 100 "$name" >&2 || true
+          }
+          ready=false
+          for attempt in {1..20}; do
+            if answer=$(curl -fsS --connect-timeout 1 --max-time 1 "$service/health" 2>/dev/null) && [[ "$answer" == ok ]]; then
+              ready=true
+              break
+            fi
+            if [[ "$(docker inspect --format '{{.State.Running}}' "$name")" != true ]]; then
+              break
+            fi
+            sleep 1
+          done
+          if [[ "$ready" != true ]]; then
+            diagnose
+            echo "Private studio never became healthy" >&2
+            exit 1
+          fi
+          if ! (
+            [[ "$(curl -sS --max-time 4 -o /dev/null -w '%{http_code}' "$service/motion")" == 401 ]] &&
+            curl -fsS --max-time 4 -u "modrek:$fixture_password" "$service/motion/status" |
+              python -c 'import json,sys; assert json.load(sys.stdin) == {"service":"watad-motion","path":"/motion"}' &&
+            curl -fsS --max-time 4 -u "modrek:$fixture_password" "$service/" | grep 'motion-entry.js' >/dev/null
+          ); then
+            diagnose
+            echo "Private studio HTTP contract failed" >&2
+            exit 1
+          fi
+          echo "Private studio health, access control and browser entry verified"
