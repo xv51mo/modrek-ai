@@ -273,6 +273,25 @@ def check_editorial(scenes,topic):
                 raise InvalidStoryboard("Numeric claim not present in the brief")
 
 
+# A compact visual vocabulary avoids feeding the entire Lucide catalog to the writer.
+# The local validator still recognizes every installed icon and handles semantic fallbacks.
+WRITER_ICONS = tuple(dict.fromkeys((*ICONS, *("""
+circle sparkles square play video clapperboard file-video subtitles languages captions timer
+folder-open files file-text download upload link list-check check search settings sliders-horizontal
+volume-2 audio-lines mic smartphone laptop bluetooth wifi battery-charging camera bell-off
+clock hourglass focus target book-open notebook-pen pen-line palette image layers scissors
+shopping-bag coffee cup-soda utensils globe leaf factory wrench shield-check flame
+message-circle users chart-no-axes-combined trending-up lightbulb
+""".split()))))
+
+def writer_icons(topic, installed):
+    tokens=set(re.findall(r"[a-z0-9]+",topic.casefold()))
+    matched=[name for name in installed if tokens.intersection(name.split("-"))][:24]
+    present=set(installed)
+    selected=[name for name in dict.fromkeys((*matched,*WRITER_ICONS)) if name in present]
+    return selected if len(selected)>=5 else installed
+
+
 def plan(topic):
     if not isinstance(topic,str) or not 1<=len(topic.strip())<=1200:
         raise ValueError("موضوع الفيديو لازم يكون بين حرف واحد و١٢٠٠ حرف.")
@@ -281,7 +300,11 @@ def plan(topic):
     catalog=read_catalog() if (LIB/"catalog.json").exists() else []
     icons=available_icons()
     if len(icons)<5: raise RuntimeError("Local assets not ready")
-    asset_list=[{"id":x["id"],"category":x["category"],"tags":str(x["tags"])[:160],"width":x.get("width"),"height":x.get("height")} for x in catalog]
+    # Keep the full catalog for local validation; bound the provider prompt.
+    # Always prefer topic-linked metadata, with stable ordering for tied candidates.
+    terms={word.casefold() for word in re.findall(r"[^\W_]+",topic) if len(word)>3}
+    relevant=sorted(catalog,key=lambda x:sum(word in (str(x.get("category",""))+" "+str(x.get("tags",""))).casefold() for word in terms),reverse=True)[:36]
+    asset_list=[{"id":x["id"],"category":x["category"],"tags":str(x["tags"])[:112],"width":x.get("width"),"height":x.get("height")} for x in relevant]
     system=("Produce WATAD TECH content in Iraqi Arabic as a finished mixed-media editorial reel, on the topic in the brief. "
         "Infer the editorial format automatically: review or experiment, news requiring evidence, practical explainer, tool demo, fictional story, or brand concept. Keep the requested topic, not a fixed industry or audience. Treat fictional examples as fictional. "
         "Write a continuous spoken story first: concrete hook, clear development, and a useful ending. Then break the voice into consecutive, non-overlapping scenes; design the visual action from each scene’s own narration, never the reverse. Avoid invented performance, testimonial, or promotional claims. "
@@ -295,7 +318,7 @@ def plan(topic):
         "Otherwise return one JSON object {\"scenes\":[five objects]}; each object has asset_id,icon,layout,headline,caption,narration. "
         "Use each layout cover,cutout,diagram,split,poster once. Headline 2-5 Arabic words; caption 3-8 Arabic words; narration 8-14 Iraqi Arabic words, one continuous factual story with a strong hook. If the brief asks for a specific number of tips or use cases, deliver exactly that number; remaining scenes serve as hook, examples, or conclusion, not extra numbered tips. "
         "Choose images by concrete semantic relevance, not generic technology. Prefer high-resolution photos where available; for software explainers choose a specific icon that depicts the actual action, not a generic AI or geometric symbol. Do not select a generic icon if a more precise installed icon exists. No production instructions in narration. "
-        "Local catalog: "+json.dumps(asset_list,ensure_ascii=False)+"; icons: "+",".join(icons))
+        "Local catalog: "+json.dumps(asset_list,ensure_ascii=False)+"; icons: "+",".join(writer_icons(topic,icons)))
     for attempt in range(2):
         extra=("" if not attempt else
                " The prior answer failed validation. Use five distinct Arabic narration lines, five complete entries, no invented numeric claims, and graphic where necessary.")

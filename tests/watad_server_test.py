@@ -120,6 +120,31 @@ class WriterTests(unittest.TestCase):
             self.assertEqual(post.call_count, 2)
             self.assertEqual([x.kwargs["json"]["model"] for x in post.call_args_list], list(gemini_writer.FALLBACK_MODELS))
 
+    def test_report_google_quota_and_do_not_repeat_it(self):
+        with patch.dict(os.environ, {"GEMINI_API_KEY":"fake-only"}), patch("gemini_writer.requests.post") as post:
+            r = post.return_value.__enter__.return_value
+            r.ok = False
+            r.status_code = 429
+            with self.assertRaisesRegex(RuntimeError, "حد طلبات كتابة السكربت"):
+                gemini_writer.request("system","brief")
+            self.assertEqual(post.call_count,1)
+
+    def test_timeout_calls_only_one_fallback_and_explains_stop(self):
+        import requests
+        with patch.dict(os.environ, {"GEMINI_API_KEY":"fake-only"}), patch.object(gemini_writer,"sleep"), \
+             patch("gemini_writer.requests.post",side_effect=requests.ReadTimeout) as post:
+            with self.assertRaisesRegex(RuntimeError,"ضمن الوقت المحدد"):
+                gemini_writer.request("system","brief")
+            self.assertEqual(post.call_count,2)
+            self.assertTrue(all(c.kwargs["timeout"] == (5,25) for c in post.call_args_list))
+
+    def test_writer_icon_shortlist_keeps_topic_related_and_neutral_icons(self):
+        installed = ["clipboard-copy", "circle", "folder-open", "video", "check", "mic"] + ["mock-"+str(i) for i in range(1000)]
+        offered=watad_v3.writer_icons("clipboard in VLC",installed)
+        self.assertIn("clipboard-copy",offered)
+        self.assertIn("circle",offered)
+        self.assertLess(len(offered),100)
+
     def test_cookie_free_stateless_endpoint_and_schema(self):
         fake = {"needs_verification": True, "scenes": []}
         with patch.dict(os.environ, {"GEMINI_API_KEY":"fake-key-fixture"}), patch("gemini_writer.requests.post") as post:
@@ -131,6 +156,8 @@ class WriterTests(unittest.TestCase):
             options = post.call_args.kwargs
             self.assertIs(options["allow_redirects"],False)
             self.assertIs(options["json"]["store"],False)
+            self.assertEqual(options["json"]["generation_config"]["thinking_level"],"low")
+            self.assertLessEqual(options["json"]["generation_config"]["max_output_tokens"],3072)
             self.assertNotIn("fake-key",str(options["json"]))
             self.assertEqual(options["headers"],{"x-goog-api-key":"fake-key-fixture"})
 

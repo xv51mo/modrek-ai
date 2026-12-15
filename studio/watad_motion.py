@@ -334,8 +334,10 @@ async function req(url,opts={},refresh=true){
  return d;
 }
 function show(s){$("status").hidden=false;$("msg").textContent=s}
-async function follow(id){if(!jobId(id))return;displayedJob=id;lock(true);try{for(let i=0;i<360;i++){let d;try{d=await req("/motion/jobs/"+id)}catch(e){if(e.status===404){clearJob(id);throw e}if(i>5)throw e;show("إعادة الاتصال…");await pause(4000);continue}
-$("progress").value=d.progress||0;show((labels[d.stage]||d.stage)+" — "+d.progress+"%");
+async function follow(id){if(!jobId(id))return;displayedJob=id;const openedAt=Date.now();lock(true);try{for(let i=0;i<360;i++){let d;try{d=await req("/motion/jobs/"+id)}catch(e){if(e.status===404){clearJob(id);throw e}if(i>5)throw e;show("إعادة الاتصال…");await pause(4000);continue}
+$("progress").value=d.progress||0;show(d.state===4&&d.stage==="planning"
+ ? "كتابة السيناريو: بانتظار Google ("+Math.floor((Date.now()-openedAt)/1000)+" ث)"
+ : (labels[d.stage]||d.stage)+" — "+d.progress+"%");
 if(d.review){$("review").hidden=false;$("scores").replaceChildren();for(const [k,v] of Object.entries(d.review.criteria||{})){const p=document.createElement("p");p.textContent=k+": "+(v.source==="audit"&&v.passed?"اجتاز الفحص التقني":v.score===null?"غير مقيّم":v.score+"/10")+" — "+v.evidence+" ("+(v.timestamps||[]).join(", ")+")";$("scores").append(p)}if(d.review.reason){const p=document.createElement("p");p.textContent=d.review.reason;$("scores").append(p)}}
 if(d.state===-1){$("result").hidden=true;$("retryVoice").hidden=!d.retry_voice;if(!d.retry_voice)clearJob(id);throw Error(d.error||"فشل الإنتاج")}
 if(d.state===1){$("video").src=d.video;$("download").href=d.video+"?download=1";$("sources").href="/motion/files/"+id+"/plan.json";$("result").hidden=false;if(d.graphic_scenes)show("الفيديو جاهز — "+d.graphic_scenes+" مشهد برسوم بديلة");return}
