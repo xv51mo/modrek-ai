@@ -2,10 +2,11 @@ import {createHash, timingSafeEqual, createCipheriv, createDecipheriv, randomByt
 import {mkdir, readFile, writeFile, rename, rm} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {createRemoteJWKSet, jwtVerify, SignJWT} from 'jose';
+import {studioMode} from './agents/provider.ts';
 
 const ISSUER='watad-studio';
-export function mode(){return process.env.WATAD_MODE==='live'?'live':'demo';}
-export function authRequired(){return mode()==='live'||process.env.WATAD_AUTH==='1';}
+export const mode=studioMode;
+export function authRequired(){return mode()!=='demo'||process.env.WATAD_AUTH==='1';}
 export function secrets(){const value=process.env.WATAD_SESSION_SECRET;if(!value||Buffer.byteLength(value)<32)throw Error('Studio session secret is not configured.');return Buffer.from(value,'utf8');}
 function hash(x:string){return createHash('sha256').update(x).digest();}
 export function matches(actual:string, expected:string){return timingSafeEqual(hash(actual),hash(expected));}
@@ -19,9 +20,13 @@ async function account(id:string):Promise<Account|null>{
  try {const data=JSON.parse(await readFile(recordPath(id),'utf8'));return typeof data.version==='string'&&typeof data.refresh==='string'?data:null;}
  catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return null;throw e;}
 }
-export async function issue(owner:string,version:string,days=7){
- return new SignJWT({version}).setProtectedHeader({alg:'HS256'}).setSubject(owner).setIssuer(ISSUER).setAudience(ISSUER).setIssuedAt().setExpirationTime(days+'d').sign(secrets());
+async function issueSession(owner:string,version:string,expiration:string){
+ return new SignJWT({version}).setProtectedHeader({alg:'HS256'}).setSubject(owner).setIssuer(ISSUER).setAudience(ISSUER).setIssuedAt().setExpirationTime(expiration).sign(secrets());
 }
+export async function issue(owner:string,version:string,days=7){
+ return issueSession(owner,version,days+'d');
+}
+export function issueNativeOperator(){return issueSession('studio-operator',operatorVersion(),'2h');}
 export async function verifiedOwner(req:Request):Promise<string|null> {
  const bearer=req.headers.get('authorization')?.match(/^Bearer ([^\s]{20,4096})$/i)?.[1];
  const cookie=req.headers.get('cookie')?.split(';').map(x=>x.trim()).find(x=>x.startsWith('watad_session='))?.slice(14);

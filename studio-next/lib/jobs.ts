@@ -5,11 +5,11 @@ import {makePlan,localeFor,requestedFormat} from './agents/director';
 import {makeAudio,masterMix,soundMix} from './agents/audio';
 import {makeMotion} from './agents/motion';
 import {renderVideo} from './agents/render';
-import {studioMode} from './agents/provider';
+import {studioMode,type StudioMode} from './agents/provider';
 import type {CompositionProps,Format,Locale,Plan} from './agents/scene-schema';
 export type Stage='queued'|'script'|'scenes'|'motion'|'audio'|'captions'|'render'|'ready'|'failed';
 export type JobStatus='queued'|'running'|'ready'|'failed';
-export type Job={id:string;status:JobStatus;stage:Stage;progress:number;format:Format;idea:string;mode:'demo'|'live';videoUrl?:string;previewUrl?:string;error?:string;demoNarration?:boolean};
+export type Job={id:string;status:JobStatus;stage:Stage;progress:number;format:Format;idea:string;mode:StudioMode;videoUrl?:string;previewUrl?:string;error?:string;demoNarration?:boolean};
 type Stored = Job & {owner:string;locale:Locale;parentId?:string;workerId:string;createdMs:number;};
 class JobError extends Error {readonly status:number; constructor(message:string,status:number){super(message);this.status=status;}}
 export {JobError};
@@ -100,7 +100,7 @@ async function processQueue(){
       try{await execute(j);}catch(e){
         // Store only operational errors we raised. Avoid leaking provider content or machine paths.
         const msg=e instanceof Error? e.message:'';
-        const safe=/^(?:Google (?:Director|Fenrir)|The director|This topic|خدمة Google|هالموضوع|تعذّر الاتصال|المخرج|Google returned|Google is not configured|The narration audio)/u.test(msg);
+        const safe=/^(?:Google (?:Director|Fenrir)|The director|This topic|خدمة Google|هالموضوع|تعذّر الاتصال|المخرج|Google returned|Google is not configured|The narration audio|Local Director|Local speech|المخرج المحلي|الصوت المحلي)/u.test(msg);
         await record(j,{status:'failed',stage:'failed',error:safe?msg.slice(0,190):j.locale==='ar'?'ما اكتمل الرندر. ما صدر فيديو لهالمهمة.':'Rendering did not finish. No video was released.'}).catch(()=>{});
         // Provider/body or script text must never be dumped. Log only error class and stage.
         console.error('WATAD job failed',j.id,e instanceof Error?e.name:'Error',/^(?:Configured Chromium|Failed to launch the browser)/.test(msg) ? 'Check WATAD_CHROMIUM_PATH and installed Chromium runtime libraries.' : j.stage);

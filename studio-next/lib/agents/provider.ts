@@ -1,8 +1,10 @@
 import type {Locale} from './scene-schema';
 const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 export function geminiKey():string { return process.env.GEMINI_API_KEY?.trim() || ''; }
-export function studioMode(): 'demo' | 'live' {
-  return process.env.WATAD_MODE === 'live' ? 'live' : 'demo';
+export type StudioMode='demo'|'local'|'live';
+export function studioMode(): StudioMode {
+  const mode=process.env.WATAD_MODE;
+  return mode==='live'||mode==='local'?mode:'demo';
 }
 export async function interaction(payload:Record<string,unknown>, timeout:number, locale:Locale, service:string, maxBytes=1_500_000) {
   const key=geminiKey();

@@ -4,7 +4,7 @@ import { copyFile, mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { FPS, type Plan } from './scene-schema';
-import { interaction } from './provider';
+import { interaction,type StudioMode } from './provider';
 const exec=promisify(execFile);
 const SR=24000;
 export const SAMPLES_PER_FRAME=SR/FPS;
@@ -44,7 +44,7 @@ function checkedProviderWav(raw:Buffer) {
   if(!fmt||!sound) throw new Error('Google returned an unexpected narration audio format.');
 }
 const configuredEspeak = () => process.env.ESPEAK_PATH?.trim() || 'espeak-ng';
-async function demoTts(script:string, dest:string, locale:Plan['locale']){
+async function espeakTts(script:string, dest:string, locale:Plan['locale']){
   try { await exec(configuredEspeak(),['-v',locale==='ar'?'ar':'en-us','-s','168','-w',dest,'--',script],{timeout:8000,maxBuffer:100_000}); return true; }
   catch { return false; }
 }
@@ -79,7 +79,7 @@ function frameSegment(raw:Int16Array|undefined, duration:number): VoiceSegment {
   if(trimmed) samples.set(trimmed,Math.floor(.12*SR));
   return {samples,frames,voiced:!!trimmed};
 }
-export async function makeAudio(plan:Plan,mode:'demo'|'live', folder:string, previousFolder?:string, progress?:(i:number)=>void){
+export async function makeAudio(plan:Plan,mode:StudioMode, folder:string, previousFolder?:string, progress?:(i:number)=>void){
   const directory=join(folder,'voice');await mkdir(directory,{recursive:true,mode:0o700});
   const segments:VoiceSegment[]=[];
   for(const [index,scene] of plan.scenes.entries()){
@@ -95,7 +95,10 @@ export async function makeAudio(plan:Plan,mode:'demo'|'live', folder:string, pre
     }
     if(!exists) {
       if(mode==='live'){await liveTts(scene.narration,file,plan.locale);exists=true;}
-      else exists=await demoTts(scene.narration,file,plan.locale);
+      else {
+        exists=await espeakTts(scene.narration,file,plan.locale);
+        if(mode==='local'&&!exists)throw new Error(plan.locale==='ar'?'الصوت المحلي يحتاج eSpeak-ng وإعداد دعم اللغة على الخادم.':'Local speech requires a working eSpeak-ng installation and language support.');
+      }
     }
     const raw=exists?await normalize(file,plan.pace):undefined;
     const dur=Math.min(5,Math.max(2.4,scene.narration.split(/\s+/u).length*.27))/plan.pace;
