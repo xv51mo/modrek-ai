@@ -72,9 +72,12 @@ enum LocalStudioDirector {
         Scrutinize this short creative brief: \(idea)
         Previous narration to revise if relevant: \(earlier)
         Write \(language == .ar ? "clear conversational Iraqi Arabic" : "natural English").
-        Exact JSON shape: {"title":"short","energy":"cinematic","scenes":[{"title":"brief headline","narration":"7 to 12 spoken words","motif":"phone"}]}
+        Exact JSON shape: {"title":"short","energy":"cinematic","scenes":[{"title":"brief headline","narration":"7 to 12 spoken words","motif":"folded"}]}
         Return exactly three scenes with distinct headlines and narration. Allowed energy: cinematic, highEnergy, clean.
-        Allowed motifs: phone, coffee, space, book, pulse, spark.
+        Choose only a geometric treatment, not a specific brand or actual photo:
+        slab (edge/screen), vessel (container/liquid), orbit (ring/sphere),
+        folded (sheet/fold), ribbon (flow/curves), crystal (facets/prism).
+        Reuse the relevant motif if it describes the same subject across the three cuts.
         """)
         let raw = response.content
         guard let start = raw.firstIndex(of: "{"), let end = raw.lastIndex(of: "}"), start < end,
@@ -84,7 +87,7 @@ enum LocalStudioDirector {
               !decoded.title.isEmpty, decoded.title.count <= 68,
               decoded.scenes.allSatisfy({ !$0.title.isEmpty && $0.title.count <= 50 &&
                   (12...220).contains($0.narration.count) &&
-                  ["phone","coffee","space","book","pulse","spark"].contains($0.motif) &&
+                  ["slab","vessel","orbit","folded","ribbon","crystal"].contains($0.motif) &&
                   StudioLanguage.languageOfIdea($0.narration, fallback: language) == language }) else { return nil }
         return LocalFilmPlan(title: decoded.title, language: language, energy: decoded.energy,
                              scenes: decoded.scenes, usedDeviceAI: true)
@@ -92,56 +95,53 @@ enum LocalStudioDirector {
     #endif
 
     static func offlineTemplates(idea: String, language: StudioLanguage, previous: LocalFilmPlan?) -> LocalFilmPlan {
-        let words = idea.split(whereSeparator: \.isWhitespace)
-        let compact = String(words.joined(separator: " ").prefix(52))
-        let topic = idea.lowercased()
-        let isPhone = ["سامسونج","سامسونغ","هاتف","موبايل","تلفون","samsung","iphone","phone","galaxy","s26"].contains(where: topic.contains)
-        let isCoffee = ["قهوة","قهوه","coffee","مقهى","كافيه","café","كوب"].contains(where: topic.contains)
-        let isSky = ["سماء","السماء","فضاء","قمر","space","sky","moon"].contains(where: topic.contains)
-        let isReading = ["كتاب","قراءة","المذاكرة","دراسة","book","study","read"].contains(where: topic.contains)
-        let isAd = ["إعلان","اعلان","advert","ad for","commercial","promo"].contains(where: topic.contains)
-        func s(_ t:String,_ n:String,_ e:String,_ a:String,_ motif:String)->LocalFilmScene {
-            LocalFilmScene(title:language.text(t,e),narration:language.text(n,a),motif:motif)
-        }
-        var scenes: [LocalFilmScene]
-        var energy: LocalFilmEnergy = .clean
-        if isPhone {
-            let subject = topic.contains("s26") ? language.text("سامسونج إس ستة وعشرين ألترا","Samsung Galaxy S26 Ultra") :
-                topic.contains("samsung") || topic.contains("سامسونج") || topic.contains("سامسونغ") ? language.text("سامسونج","Samsung") : language.text("الموبايل","the phone")
-            energy = .cinematic
-            scenes = [
-                s("اللقطة الأولى","قبل لا نحچي عن " + subject + "، خلّي اللقطة الأولى تحچي.","The first frame","Before we talk about " + subject + ", let the first frame do the talking.","phone"),
-                s("الضو يغيّر اللقطة","حرّك الضو عالحواف، وقرّب الكاميرا حتى تبين التفاصيل.","Let the light move","Move the light along the edges, then get closer to reveal the details.","phone"),
-                s(isAd ? "تصوّر إعلاني غير رسمي":"النتيجة باللقطة","من لقطة قريبة إلى كشف كامل. هذا تصوّر بصري، مو اختبار للجهاز.",isAd ? "Unofficial concept":"Show the result","Go from a close-up to a full reveal. This is a visual concept, not a device test.","phone"),
-            ]
-        } else if isCoffee {
-            energy = .cinematic
-            scenes = [
-                s("أول رشفة","قبل لا يبدي يومك، خذ أول رشفة على مهلك.","First sip","Before the day gets loud, take that first sip slowly.","coffee"),
-                s("من الحبّة للكوب","اسمع صوت الصب، وخلي ريحة التحميص تكمل بداية الصبح.","From bean to cup","Listen to the pour, and let that roasted aroma mark the morning.","coffee"),
-                s("لحظة إلك","سوّيها بطريقتك، وخلي هالدقيقة إلك وحدك.","A moment for you","Brew it your way. Keep that minute for yourself.","coffee")
-            ]
-        } else if isSky {
-            energy = .cinematic
-            scenes = [
-                s("فوكنا عالم كامل","ارفع راسك للسماء، وخلي عينك على نقطة تگدر ترجع إلها.","A world above us","Look at the sky, then pick one feature you can come back to.","space"),
-                s("ثبّت نقطة مرجعية","راقب مكان القمر نسبةً إلى حافة بناية أو شجرة.","A fixed landmark","Note where the Moon is compared with the edge of a building or a tree.","space"),
-                s("قارن بعدين","ارجع بوقت ثاني وقارن اتجاهه، راح تلاحظ شنو تغيّر.","Look again","Check again later and compare the direction. See what has moved.","space")
-            ]
-        } else if isReading {
-            scenes = [
-                s("صفحة وحدة تكفي","بدل ما تفتح عشر مصادر، ابدأ بصفحة وحدة وسؤال واضح.","Start with one page","Instead of opening ten tabs, start with one page and one clear question.","book"),
-                s("حوّل الفكرة لسؤال","ظلّل الجملة المهمة واكتب سؤال بسيط تگدر تجاوبه بدون ما ترجع إلها.","Turn it into a question","Mark the key sentence and write a question you can answer without looking back.","book"),
-                s("جرّب تسترجعها","سكّر الصفحة، جاوب بصوتك، وبعدين ارجع شيّك جوابك.","Try to recall it","Close the page, say the answer out loud, and then check it.","book")
-            ]
-        } else {
-            energy = isAd ? .cinematic : .clean
-            scenes = [
-                s(compact,"أول شي نركّز على صلب الفكرة: " + compact + ".",compact,"Let's start with the heart of the idea: " + compact + ".","spark"),
-                s("قرّب على التفاصيل","قرّب الصورة، وركّز على تفصيل واحد حتى الفكرة تبين.", "Focus on one detail","Move closer and isolate one detail so the central idea is clear.","pulse"),
-                s("خلّي النتيجة تبين","خلّي آخر لقطة توضح الفكرة وحدها، بدون كلام زايد.","Make the result visible","Let the last shot show the idea clearly, without extra explanation.","spark")
-            ]
-        }
-        return LocalFilmPlan(title: compact, language: language, energy: energy, scenes: scenes)
+        let trimmed = idea.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        var subject = trimmed
+        // Strip command phrasing only, never infer a brand, a product claim or a feature.
+        let cues = ["سوّيلي إعلان عن ", "سويلي اعلان عن ", "أريد إعلان عن ", "أريد اعلان عن ",
+                    "إعلان عن ", "اعلان عن ", "إعلان لـ", "اعلان لـ", "إعلان ل", "اعلان ل",
+                    "make an ad for ", "make an advert for ", "create an ad for ", "ad for ",
+                    "commercial for ", "promo for ", "advertisement for "]
+        let cue = cues.first(where: { subject.lowercased().hasPrefix($0) })
+        if let cue { subject = String(subject.dropFirst(cue.count)) }
+        subject = subject.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        let name = subject.isEmpty ? language.text("فكرة جديدة", "A new idea") : String(subject.prefix(48))
+        let motif = shape(for: subject)
+        let copy = [
+            LocalFilmScene(
+                title: language.text("من أوّل نظرة", "At first glance"),
+                narration: language.text("من أول نظرة، خلّينا نتخيّل «\(name)» بصورة ثانية.",
+                                         "At first glance, imagine \(name) from a different angle."),
+                motif: motif
+            ),
+            LocalFilmScene(
+                title: language.text("شوفها عن قرب", "Take a closer look"),
+                narration: language.text("نقرّب الصورة، ونخلّي الضو يبيّن الفرق بين الظل واللون.",
+                                         "Come closer and see where the light gives way to color."),
+                motif: motif
+            ),
+            LocalFilmScene(
+                title: name,
+                narration: language.text("وهاي «\(name)» بلقطة كاملة. هذا تصوّر بصري تجريبي.",
+                                         "And here is \(name) in full view. This is a visual concept."),
+                motif: motif
+            )
+        ]
+        return LocalFilmPlan(title: name, language: language, energy: cue == nil ? .clean : .cinematic, scenes: copy)
+    }
+
+    private static func shape(for subject: String) -> String {
+        let terms = Set(subject.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
+        let directions: [(String, [String])] = [
+            ("vessel", ["كوب","علبة","زجاجة","إناء","اناء","سائل","ماء","cup","bottle","vase","pot","liquid","ceramics"]),
+            ("slab", ["شاشة","هاتف","لوح","موبايل","device","screen","phone","tile"]),
+            ("orbit", ["قمر","كوكب","كرة","حلقة","مدار","moon","planet","sphere","ring","orbit"]),
+            ("folded", ["ورق","ورقة","كتاب","صفحة","طباعة","paper","book","sheet","fold"]),
+            ("ribbon", ["موج","قماش","نسيج","حركة","شريط","wave","fabric","cloth","ribbon","flow"]),
+            ("crystal", ["زجاج","ضو","ضوء","حجر","بلور","crystal","glass","stone","prism","facet"])
+        ]
+        if let matched = directions.first(where: { !$0.1.allSatisfy { !terms.contains($0) } }) { return matched.0 }
+        let scalar = subject.lowercased().unicodeScalars.reduce(UInt32(2_166_136_261)) { ($0 ^ $1.value) &* 16_777_619 }
+        return directions[Int(scalar % UInt32(directions.count))].0
     }
 }

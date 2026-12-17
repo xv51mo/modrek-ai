@@ -43,13 +43,18 @@ private struct StudioView: View {
             Divider().overlay(.white.opacity(0.09))
             conversation
             composer
-                .confirmationDialog(lang.text("إرسال الفكرة إلى Google Gemini؟", "Send this idea to Google Gemini?"),
+                .confirmationDialog(model.consentNeedsGoogle
+                                    ? lang.text("إرسال الفكرة إلى Google Gemini؟", "Send this idea to Google Gemini?")
+                                    : lang.text("إرسال الفكرة لخادم وتد؟", "Send this idea to Watad’s server?"),
                                     isPresented: $model.consentPrompt, titleVisibility: .visible) {
-                    Button(lang.text("أوافق وأبدأ الإنتاج", "Agree and generate")) { model.submit(acceptedLive: true) }
-                    Button(lang.text("إلغاء", "Cancel"), role: .cancel) {}
+                    Button(lang.text("أوافق وأبدأ الإنتاج", "Agree and generate")) { model.submit(acceptedProvider: true) }
+                    Button(lang.text("إلغاء", "Cancel"), role: .cancel) { model.cancelProviderConsent() }
                 } message: {
-                    Text(lang.text("وتد يرسل نص الفكرة إلى Google Gemini لكتابة السكربت، ويرسل نص السكربت لتوليد التعليق الصوتي. لا تكتب معلومات شخصية أو سرية لعميل.",
-                                   "Watad sends the idea text to Google Gemini to write the script, and the script text to generate the voice-over. Do not include personal or confidential client information."))
+                    Text(model.consentNeedsGoogle
+                         ? lang.text("وتد يرسل الفكرة ونص التعليق إلى Google Gemini. إذا هذا طلب تعديل، ممكن يرسل نص النسخة السابقة حتى يعدّلها. لا تكتب معلومات شخصية أو سرية لعميل.",
+                                     "Watad sends the idea and narration text to Google Gemini. For edits it may send the prior script for context. Don’t include personal or confidential client information.")
+                         : lang.text("خادم وتد المهيّأ يعالج الفكرة والتعليق الصوتي. هذا مو إنتاج على جهازك. لا تكتب معلومات شخصية أو سرية لعميل.",
+                                     "Your configured Watad server processes the idea and voice-over. This doesn’t happen on your phone. Don’t include personal or confidential client information."))
                 }
         }
         .background(Color.studioInk.ignoresSafeArea())
@@ -82,7 +87,9 @@ private struct StudioView: View {
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(lang.text("وتد ستوديو", "Watad Studio")).font(.system(.headline, design: .rounded, weight: .bold))
-                Text(model.config.endpoint == nil ? lang.text("يشتغل على جهازك بدون خادم", "Works on your device, no server") : lang.text("مخرجك الذكي", "Your AI director"))
+                Text(model.config.endpoint == nil
+                     ? lang.text("الخادم الاحترافي مو مهيّأ", "Professional server not configured")
+                     : lang.text("إنتاج من المحادثة", "Chat-based production"))
                     .font(.caption2).foregroundStyle(Color.studioMuted)
             }
             Spacer(minLength: 5)
@@ -128,9 +135,8 @@ private struct StudioView: View {
                         progress(stage)
                     }
                     if let preview = model.preview {
-                        VideoCard(url: preview, format: model.previewFormat, mode: model.previewMode,
+                        VideoCard(url: preview, format: model.previewFormat, kind: model.previewKind,
                                   language: lang, saving: model.saving, isPrevious: model.previewIsPrevious,
-                                  deviceAI: model.previewUsesDeviceAI,
                                   onSave: { Task { await model.saveToPhotos() } },
                                   onShare: { share = ShareFile(url: preview) })
                     }
@@ -158,15 +164,18 @@ private struct StudioView: View {
                 .font(.system(.largeTitle, design: .rounded, weight: .bold))
                 .foregroundStyle(.white)
                 .accessibilityAddTraits(.isHeader)
-            Text(lang.text("اكتب الفكرة بكلمتين. وتد يكتب النص ويصمّم المشاهد ويمنتجها إلك.",
-                           "Type a short idea. Watad writes, designs, voices, and edits it for you."))
+            Text(model.config.endpoint == nil
+                 ? lang.text("التصدير الاحترافي يحتاج خادم وتد مع صوت عصبي. تگدر تجرّب معاينة القوالب المحلية بشكل منفصل.",
+                             "Professional export needs a Watad server with neural narration. You can separately try the on-device template demo.")
+                 : lang.text("اكتب فكرة الإعلان. وتد يتحقق من توفر الإنتاج بالذكاء الاصطناعي والتعليق العصبي قبل الإرسال.",
+                             "Type an ad brief. Watad checks that AI production and neural narration are available before submitting it."))
                 .font(.subheadline).foregroundStyle(Color.studioMuted)
             Text(lang.text("جرّب هالفكرة", "Try this idea")).font(.caption.bold()).foregroundStyle(Color.studioAccent)
             Button {
-                model.draft = lang.text("فيديو سريع يشرح شلون نقلّل وقت الشاشة", "A fast video about cutting down screen time")
+                model.draft = lang.text("إعلان ١٥ ثانية لمكتبة تبيع دفاتر مصنوعة باليد", "A 15-second ad for a bookshop selling handmade notebooks")
                 composing = true
             } label: {
-                Label(lang.text("شلون نقلّل وقت الشاشة؟", "How can I reduce screen time?"),
+                Label(lang.text("إعلان لمكتبة ودفاتر صناعة يدوية", "An ad for a handmade notebook shop"),
                       systemImage: "lightbulb")
                     .font(.subheadline.bold())
                     .foregroundStyle(.white)
@@ -258,6 +267,19 @@ private struct StudioView: View {
                 .accessibilityLabel(lang.text("إرسال إلى المخرج", "Send to director"))
             }
             .background(Color.studioSurface, in: RoundedRectangle(cornerRadius: 20))
+            if model.config.endpoint == nil {
+                Button {
+                    composing = false
+                    model.produceOnDeviceDemo()
+                } label: {
+                    Label(lang.text("تجربة محلية فقط", "Run offline demo only"), systemImage: "testtube.2")
+                        .font(.footnote.bold())
+                }
+                .disabled(!model.canRunOfflineDemo)
+                .accessibilityIdentifier("watad-run-demo")
+                .accessibilityHint(lang.text("قوالب تجريبية مع صوت النظام إذا متاح، مو الإنتاج الاحترافي.",
+                                             "Template demo with system voice when available, not professional production."))
+            }
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
@@ -275,11 +297,10 @@ private struct StudioView: View {
 private struct VideoCard: View {
     let url: URL
     let format: StudioFormat
-    let mode: StudioJob.Mode?
+    let kind: StudioModel.ExportKind?
     let language: StudioLanguage
     let saving: Bool
     let isPrevious: Bool
-    let deviceAI: Bool
     let onSave: () -> Void
     let onShare: () -> Void
     @State private var player: AVPlayer?
@@ -290,12 +311,12 @@ private struct VideoCard: View {
                 Text(isPrevious ? language.text("النسخة السابقة", "Previous version") : language.text("معاينة الفيديو", "Video preview"))
                     .font(.headline)
                 Spacer()
-                if mode == .demo {
-                    Text(language.text("تجريبي", "DEMO")).font(.caption2.bold())
-                        .foregroundStyle(Color.studioAccent)
-                }
-                if mode == .local {
-                    Text(deviceAI ? language.text("ذكاء على الجهاز", "DEVICE AI") : language.text("إنتاج محلي", "LOCAL"))
+                if kind == .offlineDemo {
+                    Text(language.text("تجريبي فقط", "DEMO ONLY"))
+                        .font(.caption2.bold()).foregroundStyle(Color.studioAccent)
+                        .accessibilityIdentifier("watad-demo-badge")
+                } else if kind == .professional {
+                    Text(language.text("تعليق عصبي", "NEURAL NARRATION"))
                         .font(.caption2.bold()).foregroundStyle(Color.studioAccent)
                 }
                 Text(format.ratioLabel).font(.caption.monospacedDigit())
@@ -408,7 +429,7 @@ private struct AccountSheet: View {
                             }.disabled(model.accountBusy || model.busy || operatorCode.isEmpty)
                         }
                     } else {
-                        Text(lang.text("الإنتاج على الجهاز ما يحتاج حساب.", "On-device production does not require an account."))
+                        Text(lang.text("تجربة القوالب ما تحتاج حساب. الإنتاج الاحترافي يحتاج خادم وجلسة دخول.", "The template demo doesn’t need an account. Professional export needs a server and sign-in."))
                             .foregroundStyle(Color.studioMuted)
                     }
                 }

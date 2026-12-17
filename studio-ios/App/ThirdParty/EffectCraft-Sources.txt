@@ -1,0 +1,5 @@
+EffectCraft motion provenance (MIT option)
+https://github.com/storytold/effectcraft/tree/4f9764be527c994bf0b3882f75f48facd6d0131d/crates/engine/presets
+Native motion independently adapts the documented fade-in, softened 45-degree
+diagonal sweep, rise of shaped title text, and subtle breathing. No Adobe
+file, upstream asset, expression interpreter or EffectCraft engine is bundled.

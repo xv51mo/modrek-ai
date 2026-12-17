@@ -51,12 +51,22 @@ struct StudioAPI {
         let (temp, response) = try await Self.network.download(for: request(url, accept: "video/mp4"))
         defer { try? FileManager.default.removeItem(at: temp) }
         try Self.validate(response, data: nil)
+        let bytes = (try temp.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
         guard response.mimeType?.lowercased() == "video/mp4",
-              (try temp.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) > 0
+              (1...128 * 1024 * 1024).contains(bytes)
         else { throw StudioFailure.invalidAsset }
         let destination = FileManager.default.temporaryDirectory
             .appendingPathComponent("Watad-\(UUID().uuidString.lowercased()).mp4")
         try FileManager.default.moveItem(at: temp, to: destination)
+        #if os(iOS)
+        do {
+            try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                                                  ofItemAtPath: destination.path)
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
+        #endif
         return destination
     }
     private func request(_ url: URL, method: String = "GET", body: Data? = nil, accept: String = "application/json") -> URLRequest {

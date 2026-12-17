@@ -408,23 +408,11 @@ private struct LocalRGB: Sendable {
     func color(_ alpha: CGFloat = 1) -> CGColor { CGColor(red: r, green: g, blue: b, alpha: alpha) }
 }
 private struct LocalVisual: Sendable {
-    enum Subject: Sendable, Equatable { case abstract, phone, coffee }
     let title: String
-    let label: String
-    let motif: Int
-    let subject: Subject
+    let art: LocalCommercialArt
     init(scene: LocalFilmScene, related: String) {
         title = scene.title
-        label = related
-        let seed = scene.motif.lowercased()
-        let context = (seed + " " + related).lowercased()
-        if seed == "phone" || ["سامسونج", "سامسونغ", "موبايل", "آيفون", "samsung", "galaxy", "iphone"].contains(where: context.contains) {
-            subject = .phone
-        } else if seed == "coffee" || ["قهوة", "قهوه", "coffee", "café"].contains(where: context.contains) {
-            subject = .coffee
-        } else { subject = .abstract }
-        let bits = seed.unicodeScalars.reduce(UInt32(2_166_136_261)) { ($0 ^ $1.value) &* 16_777_619 }
-        motif = Int(bits % 4)
+        art = LocalCommercialArt(motif: scene.motif, scene: scene.title, brief: related)
     }
 }
 private struct LocalWords: Sendable {
@@ -591,16 +579,31 @@ private struct LocalMovie: Sendable {
 }
 
 private struct LocalPainter {
-    private static let space = CGColorSpaceCreateDeviceRGB()
-    private static let white = LocalRGB(0.96, 0.98, 1)
-    private static let blurple = LocalRGB(0.18, 0.15, 0.43)
-    private static let dark = LocalRGB(0.024, 0.044, 0.074)
-    private static let subtle = LocalRGB(0.60, 0.72, 0.80)
+    private static let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    private static let chalk = LocalRGB(0.99, 0.99, 0.97)
+    private static let ink = LocalRGB(0.048, 0.065, 0.095)
+    private struct Tone {
+        let paper: LocalRGB, secondary: LocalRGB, accent: LocalRGB, dark: LocalRGB
+        init(_ p: LocalRGB, _ s: LocalRGB, _ a: LocalRGB, _ d: LocalRGB) {
+            paper = p; secondary = s; accent = a; dark = d
+        }
+        init(_ palette: LocalCommercialArt.Palette) {
+            switch palette {
+            case .cobalt: self.init(LocalRGB(0.85,0.92,1), LocalRGB(0.53,0.70,0.99), LocalRGB(0.18,0.39,0.94), LocalRGB(0.07,0.15,0.42))
+            case .amber: self.init(LocalRGB(1,0.92,0.78), LocalRGB(0.95,0.66,0.44), LocalRGB(0.78,0.29,0.10), LocalRGB(0.29,0.12,0.08))
+            case .vermilion: self.init(LocalRGB(1,0.87,0.83), LocalRGB(1,0.58,0.52), LocalRGB(0.82,0.22,0.19), LocalRGB(0.33,0.09,0.13))
+            case .lagoon: self.init(LocalRGB(0.83,0.97,0.92), LocalRGB(0.46,0.79,0.74), LocalRGB(0.04,0.48,0.47), LocalRGB(0.06,0.25,0.27))
+            case .lilac: self.init(LocalRGB(0.94,0.88,1), LocalRGB(0.70,0.63,0.96), LocalRGB(0.53,0.32,0.89), LocalRGB(0.22,0.13,0.44))
+            case .citron: self.init(LocalRGB(0.94,0.96,0.73), LocalRGB(0.75,0.84,0.46), LocalRGB(0.36,0.52,0.19), LocalRGB(0.18,0.25,0.09))
+            }
+        }
+    }
+
     let size: LocalSize
     let look: LocalLook
     let arabic: Bool
 
-    func draw(into pixel: CVPixelBuffer, segment: LocalSegment, index: Int, sceneCount: Int, frame: Int) -> Bool {
+    func draw(into pixel: CVPixelBuffer, segment: LocalSegment, index: Int, sceneCount _: Int, frame: Int) -> Bool {
         guard CVPixelBufferLockBaseAddress(pixel, []) == kCVReturnSuccess else { return false }
         defer { CVPixelBufferUnlockBaseAddress(pixel, []) }
         guard let base = CVPixelBufferGetBaseAddress(pixel),
@@ -608,330 +611,323 @@ private struct LocalPainter {
                                   bytesPerRow: CVPixelBufferGetBytesPerRow(pixel), space: Self.space,
                                   bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue)
         else { return false }
+
         let w = CGFloat(size.width), h = CGFloat(size.height), vertical = h > w
-        let t = Double(frame) / 30, overall = Double(segment.start + frame) / 30
-        let end = Double(max(0, segment.frames - 1 - frame)) / 30
-        let entering = CGFloat(ease(t / (look.motion == .pulse ? 0.26 : 0.44)))
-        let departing = CGFloat(ease(end / 0.22))
-        let brightness = max(0.1, min(1, entering + 0.18, departing + 0.30))
-        let pulse = CGFloat(sin(overall * 3.15 * look.speed))
-        let tilt = CGFloat(sin(overall * 0.91 * look.speed))
-        ctx.setFillColor(Self.dark.color()); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
-        if let gradient = CGGradient(colorsSpace: Self.space,
-                                     colors: [look.tint.color(0.31), Self.blurple.color(0.17), Self.dark.color(0)] as CFArray,
-                                     locations: [0, 0.53, 1]) {
-            let center = CGPoint(x: w * (0.46 + 0.14 * tilt), y: h * (0.63 + 0.045 * pulse))
-            ctx.drawRadialGradient(gradient, startCenter: center, startRadius: 0, endCenter: center,
-                                   endRadius: max(w, h) * 0.83, options: [.drawsAfterEndLocation])
-        }
-        softGrid(ctx, w: w, h: h, time: overall)
+        let t = Double(frame) / 30
+        let time = CGFloat(t * look.speed)
+        let m = LocalCommercialMotion(index: index, elapsed: t, duration: Double(segment.frames) / 30, speed: look.speed)
+        let art = segment.visual.art
+        let k = Tone(art.palette)
+        let canvas = CGRect(x: 0, y: 0, width: w, height: h)
+        let u = min(w, h)
+        let detail = m.shot == .detail
+        let material = m.shot == .material
+        let camera = CGFloat(m.camera)
+        let origin = CGPoint(x: w * (vertical ? (detail ? 0.69 : 0.51) : (arabic ? 0.33 : 0.67)),
+                             y: h * (vertical ? (material ? 0.56 : 0.51) : 0.51))
+        let r = u * (detail ? 0.51 : material ? 0.45 : 0.32) * CGFloat(m.cameraScale)
 
-        let artRect = vertical
-            ? CGRect(x: w * 0.12, y: h * 0.258, width: w * 0.76, height: h * 0.39)
-            : CGRect(x: w * 0.55, y: h * 0.21, width: w * 0.38, height: h * 0.64)
-        let titleX = vertical ? w * 0.065 : w * 0.06
-        let titleWidth = vertical ? w * 0.87 : w * 0.45
-        let titleY = vertical ? h * 0.70 : h * 0.46
-        let titleHeight = vertical ? h * 0.157 : h * 0.36
+        let shades: [CGColor] = material
+            ? [k.secondary.color(), k.accent.color(), k.dark.color()]
+            : [Self.chalk.color(), k.paper.color(), k.secondary.color()]
+        gradient(ctx, canvas, shades, from: point(0, h), to: point(w, 0))
 
+        // Optically soft window and floor planes, both slower than the "camera".
+        let bgX = w * 0.6 + CGFloat(m.backgroundPan) * u * 0.38
+        let vanishing = point(bgX, h * 0.42)
+        let beam = CGMutablePath()
+        beam.move(to: point(bgX - w * 0.34, h))
+        beam.addLine(to: point(bgX + w * 0.13, h))
+        beam.addLine(to: point(bgX + w * 0.59, 0))
+        beam.addLine(to: point(bgX - w * 0.14, 0))
+        beam.closeSubpath()
         ctx.saveGState()
-        ctx.setAlpha(brightness)
-        let pan: CGFloat = look.motion == .sweep ? (1 - entering) * (index.isMultiple(of: 2) ? -44 : 44) : 0
-        ctx.translateBy(x: pan, y: (1 - entering) * (look.motion == .lift ? -24 : 0))
-        plate(ctx, art: artRect, time: overall, shift: tilt, motif: segment.visual.motif,
-              subject: segment.visual.subject, beat: pulse, entrance: entering, sceneIndex: index)
-        if look.motion == .pulse && t < 0.15 && index > 0 {
-            let stripe = artRect.insetBy(dx: 22, dy: 22)
-            ctx.setFillColor(look.tint.color(CGFloat(max(0, (0.13 - t) * 1.35))))
-            for n in 0..<4 {
-                ctx.fill(CGRect(x: stripe.minX, y: stripe.minY + CGFloat(n) * stripe.height * 0.24,
-                                width: stripe.width, height: 2 + CGFloat(n)))
-            }
-        }
-        text(ctx, segment.visual.title, in: CGRect(x: titleX, y: titleY, width: titleWidth, height: titleHeight),
-             size: vertical ? 58 : 55, color: Self.white.color(), hi: nil)
-        let topic = clipped(segment.visual.label, max: 52)
-        text(ctx, topic, in: CGRect(x: titleX, y: titleY - 45, width: titleWidth, height: 39),
-             size: 20, color: Self.subtle.color(0.92), hi: nil)
+        ctx.addPath(beam); ctx.clip()
+        gradient(ctx, canvas, [Self.chalk.color(material ? 0.37 : 0.62), Self.chalk.color(0)], from: point(bgX, h), to: point(w, h * 0.21))
         ctx.restoreGState()
+        radial(ctx, center: vanishing, radius: max(w,h) * 0.48, colors: [Self.chalk.color(0.35), Self.chalk.color(0)])
 
-        let captionX = w * (vertical ? 0.08 : 0.06)
-        let captionW = w * (vertical ? 0.84 : 0.44)
-        let captionRect = CGRect(x: captionX, y: h * (vertical ? 0.10 : 0.19), width: captionW,
-                                 height: h * (vertical ? 0.11 : 0.18))
-        if let caption = segment.captions.caption(at: t, limit: vertical ? 4 : 5) {
-            let beatScale = CGFloat(1 + max(0, 1 - caption.elapsed / 0.11) * 0.025)
-            card(ctx, captionRect, radius: 21, fill: Self.dark.color(0.88), stroke: look.tint.color(0.33))
+        if m.shot == .hero {
+            let floor = CGRect(x: origin.x - u * 0.61, y: origin.y - r * 0.88, width: u * 1.22, height: r * 0.62)
             ctx.saveGState()
-            ctx.translateBy(x: captionRect.midX, y: captionRect.midY)
-            ctx.scaleBy(x: beatScale, y: beatScale)
-            ctx.translateBy(x: -captionRect.midX, y: -captionRect.midY)
-            text(ctx, caption.text, in: captionRect.insetBy(dx: 16, dy: 9),
-                 size: vertical ? 37 : 34, color: Self.white.color(), hi: caption.active)
+            ctx.addEllipse(in: floor); ctx.clip()
+            gradient(ctx, canvas, [Self.chalk.color(0.88), k.secondary.color(0.38)], from: point(floor.midX, floor.maxY), to: point(floor.midX, floor.minY))
             ctx.restoreGState()
         }
-        let badge = CGRect(x: w * 0.061, y: h * 0.925, width: 190, height: 38)
-        card(ctx, badge, radius: 19, fill: look.tint.color(0.09), stroke: look.tint.color(0.44))
-        text(ctx, arabic ? "وتد   /   استوديو" : "WATAD  /  STUDIO", in: badge.insetBy(dx: 9, dy: 2),
-             size: 15, color: look.tint.color(), hi: nil)
-        let count = String(format: "%02d / %02d", index + 1, sceneCount)
-        text(ctx, count, in: CGRect(x: w * 0.74, y: h * 0.925, width: w * 0.21, height: 38),
-             size: 16, color: Self.subtle.color(), hi: nil)
-        let line = CGRect(x: w * 0.12, y: h * 0.065, width: w * 0.76, height: 3)
-        ctx.setFillColor(Self.white.color(0.14)); ctx.fill(line)
-        ctx.setFillColor(look.tint.color(0.86)); ctx.fill(CGRect(x: line.minX, y: line.minY,
-            width: line.width * (CGFloat(index) + CGFloat(frame) / CGFloat(max(segment.frames, 1))) / CGFloat(sceneCount),
-            height: line.height))
+        let shadow = point(origin.x + r * (0.19 - camera * 0.045), origin.y - r * (detail ? 0.48 : 0.54))
+        ctx.saveGState()
+        ctx.translateBy(x: shadow.x, y: shadow.y)
+        ctx.scaleBy(x: 1, y: 0.36)
+        radial(ctx, center: .zero, radius: r * 1.08, colors: [k.dark.color(0.40), k.dark.color(0)])
+        ctx.restoreGState()
+
+        ctx.saveGState()
+        ctx.translateBy(x: origin.x + camera * u * 0.095, y: origin.y + camera * u * 0.025)
+        let angle = CGFloat(art.skew) + camera * 0.13
+        ctx.rotate(by: (detail ? -0.29 : material ? 0.17 : -0.13) + angle)
+        ctx.scaleBy(x: 1 - abs(camera) * 0.09, y: 1)
+        if material {
+            materialStudy(ctx, r: r, form: art.form, facets: art.facets, time: time, camera: camera, k: k)
+        } else {
+            designObject(ctx, r: r, form: art.form, facets: art.facets, time: time, camera: camera, detail: detail, k: k)
+        }
+        ctx.restoreGState()
+
+        // The diagonal soft reveal has a physical 45° normal at either aspect.
+        if m.lightSweep < 1 || m.cutLight > 0.01 {
+            let diagonal = w + h
+            let cursor = CGFloat(m.lightSweep) * (diagonal + 2 * u * 0.23) - u * 0.23
+            let feather = max(1, h * CGFloat(m.lightFeather))
+            let center = point(cursor * 0.5, cursor * 0.5)
+            gradient(ctx, canvas,
+                     [Self.chalk.color(0), Self.chalk.color(material ? 0.32 : 0.22), Self.chalk.color(0)],
+                     from: point(center.x - feather, center.y - feather), to: point(center.x + feather, center.y + feather),
+                     extend: false)
+            ctx.setFillColor(Self.chalk.color(CGFloat(m.cutLight) * 0.55)); ctx.fill(canvas)
+        }
+
+        // Foreground reflections move faster than subject and backdrop.
+        let fgX = w * 0.86 + CGFloat(m.foregroundPan) * u * 0.22
+        radial(ctx, center: point(fgX, h * (material ? 0.78 : 0.22)), radius: u * 0.29,
+               colors: [Self.chalk.color(material ? 0.45 : 0.28), Self.chalk.color(0)])
+
+        let side: CGFloat = vertical ? 0.078 : 0.057
+        let textW = w * (vertical ? 1 - 2 * side : 0.36)
+        let tx = vertical || !arabic ? w * side : w - w * side - textW
+        let titleY = h * (vertical ? 0.77 : 0.46)
+        let titleH = h * (vertical ? 0.117 : 0.24)
+        let ascent = h * CGFloat(m.titleLift(elapsed: t))
+        ctx.saveGState()
+        ctx.setAlpha(CGFloat(m.titleOpacity))
+        let guide = CGRect(x: arabic ? tx + textW - u * 0.064 : tx, y: titleY + titleH + h * 0.017,
+                           width: u * 0.064, height: max(2, u * 0.006))
+        let titleInk = material ? Self.chalk : k.dark
+        ctx.setFillColor(titleInk.color(0.85 + CGFloat(m.breathe))); ctx.fill(guide.offsetBy(dx: 0, dy: -ascent))
+        text(ctx, segment.visual.title,
+             in: CGRect(x: tx, y: titleY - ascent, width: textW, height: titleH),
+             size: u * (vertical ? 0.091 : 0.075), color: titleInk.color(), alignment: arabic ? .right : .left)
+        ctx.restoreGState()
+
+        let capY = h * (vertical ? 0.094 : 0.185)
+        let capW = w * (vertical ? 0.86 : 0.37)
+        let capX = vertical ? (w - capW) * 0.5 : (arabic ? w - w * side - capW : w * side)
+        let capRect = CGRect(x: capX, y: capY, width: capW, height: u * 0.13)
+        if let cap = segment.captions.caption(at: t, limit: vertical ? 5 : 4) {
+            // Open captions protected from the art without framing the whole film in UI.
+            let under = capRect.insetBy(dx: -u * 0.015, dy: 0)
+            fill(ctx, CGPath(roundedRect: under, cornerWidth: u * 0.020, cornerHeight: u * 0.020, transform: nil),
+                 Self.ink.color(0.90))
+            let pop = max(0, 1 - cap.elapsed / 0.115)
+            text(ctx, cap.text, in: capRect.insetBy(dx: u * 0.018, dy: u * 0.011),
+                 size: u * 0.049 * CGFloat(1 + pop * 0.025), color: Self.chalk.color(), alignment: .center,
+                 highlight: (cap.active, k.paper.color()))
+        }
         return true
     }
 
-    private func text(_ ctx: CGContext, _ string: String, in area: CGRect,
-                      size: CGFloat, color: CGColor, hi: NSRange?) {
+    private func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
+    private func fill(_ ctx: CGContext, _ path: CGPath, _ color: CGColor) {
+        ctx.setFillColor(color); ctx.addPath(path); ctx.fillPath()
+    }
+    private func stroke(_ ctx: CGContext, _ path: CGPath, _ color: CGColor, _ width: CGFloat) {
+        ctx.setStrokeColor(color); ctx.setLineWidth(max(0.5, width)); ctx.setLineCap(.round)
+        ctx.addPath(path); ctx.strokePath()
+    }
+    private func gradient(_ ctx: CGContext, _ rect: CGRect, _ colors: [CGColor], from: CGPoint, to: CGPoint, extend: Bool = true) {
+        guard let g = CGGradient(colorsSpace: Self.space, colors: colors as CFArray, locations: nil) else { return }
+        ctx.saveGState(); ctx.clip(to: rect)
+        ctx.drawLinearGradient(g, start: from, end: to,
+                               options: extend ? [.drawsBeforeStartLocation, .drawsAfterEndLocation] : [])
+        ctx.restoreGState()
+    }
+    private func radial(_ ctx: CGContext, center: CGPoint, radius: CGFloat, colors: [CGColor]) {
+        guard radius > 0, let g = CGGradient(colorsSpace: Self.space, colors: colors as CFArray, locations: nil) else { return }
+        ctx.drawRadialGradient(g, startCenter: center, startRadius: 0, endCenter: center, endRadius: radius, options: [])
+    }
+    private func coat(_ ctx: CGContext, _ path: CGPath, _ colors: [CGColor], angle: CGFloat = -0.45) {
+        let bounds = path.boundingBoxOfPath.insetBy(dx: -1, dy: -1)
+        let size = max(bounds.width, bounds.height)
+        let offsetX = cos(angle) * size * 0.64, offsetY = sin(angle) * size * 0.64
+        ctx.saveGState(); ctx.addPath(path); ctx.clip()
+        gradient(ctx, bounds, colors, from: point(bounds.midX - offsetX, bounds.midY - offsetY),
+                 to: point(bounds.midX + offsetX, bounds.midY + offsetY))
+        ctx.restoreGState()
+    }
+    private func ellipse(_ x: CGFloat, _ y: CGFloat, _ rx: CGFloat, _ ry: CGFloat) -> CGPath {
+        CGPath(ellipseIn: CGRect(x: x-rx, y: y-ry, width: 2*rx, height: 2*ry), transform: nil)
+    }
+    private func polygon(_ points: [CGPoint]) -> CGPath {
+        let p = CGMutablePath()
+        if let start = points.first { p.move(to: start); for q in points.dropFirst() { p.addLine(to: q) }; p.closeSubpath() }
+        return p
+    }
+
+    private func text(_ ctx: CGContext, _ string: String, in area: CGRect, size: CGFloat, color: CGColor,
+                      alignment: NSTextAlignment, highlight: (NSRange, CGColor)? = nil) {
         guard !string.isEmpty, area.width > 0, area.height > 0 else { return }
         let direction = NSMutableParagraphStyle()
-        direction.alignment = .center
+        direction.alignment = alignment
         direction.baseWritingDirection = arabic ? .rightToLeft : .leftToRight
         direction.lineBreakMode = .byWordWrapping
         var s = size
-        for _ in 0..<5 {
+        for step in 0..<7 {
             let font = CTFontCreateWithName((arabic ? "GeezaPro-Bold" : "AvenirNext-DemiBold") as CFString, s, nil)
-            let ink = NSMutableAttributedString(string: string, attributes: [
+            let text = NSMutableAttributedString(string: string, attributes: [
                 NSAttributedString.Key(kCTFontAttributeName as String): font,
                 NSAttributedString.Key(kCTForegroundColorAttributeName as String): color,
                 .paragraphStyle: direction
             ])
-            if let hi, NSMaxRange(hi) <= ink.length {
-                ink.addAttribute(NSAttributedString.Key(kCTForegroundColorAttributeName as String), value: look.tint.color(), range: hi)
+            if let (range, tint) = highlight, NSMaxRange(range) <= text.length {
+                text.addAttribute(NSAttributedString.Key(kCTForegroundColorAttributeName as String), value: tint, range: range)
             }
-            let layout = CTFramesetterCreateWithAttributedString(ink as CFAttributedString)
-            let measure = CTFramesetterSuggestFrameSizeWithConstraints(layout, CFRange(location: 0, length: 0),
-                                                                       nil, CGSize(width: area.width, height: 1000), nil)
-            if measure.height <= area.height || s < size * 0.68 {
-                ctx.saveGState()
-                ctx.clip(to: area)
-                ctx.textMatrix = .identity
-                let inset = max(0, (area.height - measure.height - 3) / 2)
-                let path = CGPath(rect: area.insetBy(dx: 0, dy: inset), transform: nil)
-                let frame = CTFramesetterCreateFrame(layout, CFRange(location: 0, length: 0), path, nil)
-                CTFrameDraw(frame, ctx)
-                ctx.restoreGState()
-                break
+            let setter = CTFramesetterCreateWithAttributedString(text as CFAttributedString)
+            let measurement = CTFramesetterSuggestFrameSizeWithConstraints(setter, CFRange(location: 0, length: 0),
+                nil, CGSize(width: area.width, height: 1_000), nil)
+            if measurement.height + 4 <= area.height || step == 6 {
+                ctx.saveGState(); ctx.clip(to: area); ctx.textMatrix = .identity
+                let inset = max(0, (area.height - measurement.height - 4) / 2)
+                let rect = CGPath(rect: area.insetBy(dx: 0, dy: inset), transform: nil)
+                CTFrameDraw(CTFramesetterCreateFrame(setter, CFRange(location: 0, length: 0), rect, nil), ctx)
+                ctx.restoreGState(); break
             }
-            s *= 0.88
+            s *= 0.87
         }
     }
 
-    private func softGrid(_ ctx: CGContext, w: CGFloat, h: CGFloat, time: Double) {
-        let offset = CGFloat((time * 6).truncatingRemainder(dividingBy: 54))
-        ctx.setLineWidth(0.75)
-        ctx.setStrokeColor(Self.white.color(0.045))
-        for x in stride(from: -54 + offset, to: w + 54, by: 54) {
-            ctx.move(to: CGPoint(x: x, y: 0)); ctx.addLine(to: CGPoint(x: x + h * 0.16, y: h))
-        }
-        for y in stride(from: CGFloat(0), to: h, by: 54) {
-            ctx.move(to: CGPoint(x: 0, y: y)); ctx.addLine(to: CGPoint(x: w, y: y))
-        }
-        ctx.strokePath()
-        ctx.setFillColor(Self.white.color(0.08))
-        let phase = Int(time * 15)
-        for n in 0..<95 {
-            let x = CGFloat((n * 173 + phase * 41) % max(size.width, 1))
-            let y = CGFloat((n * 431 + phase * 29) % max(size.height, 1))
-            ctx.fill(CGRect(x: x, y: y, width: n.isMultiple(of: 8) ? 2 : 1, height: 1))
-        }
-    }
-
-    private func plate(_ ctx: CGContext, art: CGRect, time: Double, shift: CGFloat, motif: Int,
-                       subject: LocalVisual.Subject, beat: CGFloat, entrance: CGFloat, sceneIndex: Int) {
-        ctx.saveGState()
-        let scale: CGFloat = look.motion == .pulse ? 0.95 + entrance * 0.05 + beat * 0.021 : 0.97 + entrance * 0.03
-        ctx.translateBy(x: art.midX + shift * 6, y: art.midY)
-        ctx.scaleBy(x: scale, y: scale)
-        let rect = CGRect(x: -art.width / 2, y: -art.height / 2, width: art.width, height: art.height)
-        card(ctx, rect, radius: 33, fill: Self.dark.color(0.56), stroke: look.tint.color(0.47))
-        let inner = rect.insetBy(dx: 20, dy: 20)
-        ctx.addPath(CGPath(roundedRect: inner, cornerWidth: 24, cornerHeight: 24, transform: nil))
-        ctx.clip()
-        let radius = min(inner.width, inner.height) * 0.40
-        let dynamics = time * look.speed
-        ctx.setStrokeColor(look.tint.color(0.24))
-        ctx.setLineWidth(2)
-        for i in 0..<5 {
-            let r = radius * CGFloat(0.45 + Double(i) * 0.15)
-            ctx.strokeEllipse(in: CGRect(x: -r, y: -r, width: r * 2, height: r * 2))
-        }
-        ctx.saveGState()
-        if subject != .abstract { ctx.setAlpha(0.32) }
-        switch motif {
-        case 0:
-            for row in 0..<5 {
-                let y = CGFloat(row - 2) * radius * 0.22
-                ctx.setStrokeColor(look.tint.color(CGFloat(0.73 - 0.10 * Double(row))))
-                ctx.setLineWidth(CGFloat(4 - row / 2))
-                for i in 0...100 {
-                    let x = (Double(i) / 50 - 1) * Double(radius)
-                    let oscillation = sin(Double(i) * 0.11 - dynamics * (1.6 + Double(row) * 0.12))
-                    let arc = oscillation * Double(radius) * 0.25
-                    let p = CGPoint(x: x, y: Double(y) + arc)
-                    if i == 0 { ctx.move(to: p) } else { ctx.addLine(to: p) }
-                }
-                ctx.strokePath()
+    private func designObject(_ ctx: CGContext, r: CGFloat, form: LocalCommercialArt.Form, facets: Int,
+                              time: CGFloat, camera: CGFloat, detail: Bool, k: Tone) {
+        let material = [k.dark.color(), k.accent.color(), k.secondary.color(), k.paper.color()]
+        let shell = [Self.chalk.color(), k.secondary.color(), k.accent.color(), k.dark.color()]
+        switch form {
+        case .slab:
+            let bounds = CGRect(x: -r*0.46, y: -r*0.73, width: r*0.89, height: r*1.56)
+            let depth = r * (0.125 + camera * 0.034)
+            let body = CGPath(roundedRect: bounds, cornerWidth: r*0.12, cornerHeight: r*0.12, transform: nil)
+            let back = CGPath(roundedRect: bounds.offsetBy(dx: depth, dy: -depth*0.65),
+                              cornerWidth: r*0.12, cornerHeight: r*0.12, transform: nil)
+            coat(ctx, back, material, angle: 0.18)
+            coat(ctx, body, shell, angle: -1.15 + camera*0.24)
+            stroke(ctx, body, Self.chalk.color(0.82), r*0.009)
+            let glass = CGPath(roundedRect: bounds.insetBy(dx: r*0.037, dy: r*0.037),
+                               cornerWidth: r*0.10, cornerHeight: r*0.10, transform: nil)
+            coat(ctx, glass, [k.dark.color(), k.accent.color(), k.secondary.color()], angle: -0.93 + camera*0.20)
+            ctx.saveGState(); ctx.addPath(glass); ctx.clip()
+            let q = camera + 0.3
+            let a = polygon([point(-r*0.64,r*(0.1+q*0.15)), point(-r*0.67,r*0.51),
+                             point(r*0.56,r*(0.96-q*0.12)), point(r*0.59,r*0.68)])
+            coat(ctx, a, [Self.chalk.color(0), Self.chalk.color(0.49), Self.chalk.color(0)], angle: 0.34)
+            let curve = CGMutablePath()
+            curve.move(to: point(bounds.minX, -r*0.49))
+            curve.addQuadCurve(to: point(bounds.maxX, r*0.18), control: point(r*0.05, -r*0.17))
+            stroke(ctx, curve, k.paper.color(0.82), r*0.014)
+            ctx.restoreGState()
+        case .vessel:
+            let roll = r * (0.44 + camera * 0.07)
+            let y = r * 0.23, rx = r * 0.69, ry = r * 0.26
+            if detail {
+                let p = CGMutablePath()
+                p.move(to: point(-r * 0.06, r*1.47)); p.addQuadCurve(to: point(-r * 0.03, y),
+                    control: point(r * (0.10 + 0.06*sin(time*3.2)), r*0.86))
+                stroke(ctx, p, k.dark.color(0.75), r*0.07)
+                stroke(ctx, p, k.paper.color(0.84), r*0.021)
             }
-        case 1:
-            let across = radius * 1.55, stride = across / 9
-            for i in 0..<9 {
-                let x = CGFloat(i) * stride - across / 2
-                let tall = radius * CGFloat(0.67 + 0.34 * sin(dynamics * 2.4 + Double(i) * 0.75))
-                let bar = CGRect(x: x, y: -radius * 0.56, width: stride * 0.65, height: tall)
-                card(ctx, bar, radius: stride * 0.27, fill: look.tint.color(i.isMultiple(of: 3) ? 0.67 : 0.27), stroke: nil)
+            let vessel = CGMutablePath()
+            vessel.move(to: point(-rx, y))
+            vessel.addQuadCurve(to: point(-roll, -r*0.53), control: point(-rx*0.97,-r*0.37))
+            vessel.addQuadCurve(to: point(roll, -r*0.53), control: point(0,-r*0.76))
+            vessel.addQuadCurve(to: point(rx,y), control: point(rx*0.97,-r*0.37))
+            vessel.closeSubpath()
+            coat(ctx, vessel, shell, angle: -0.21)
+            let rim = ellipse(0, y, rx, ry)
+            coat(ctx, rim, [Self.chalk.color(), k.paper.color(), k.accent.color()], angle: -0.95)
+            let liquid = ellipse(0, y, rx*0.92, ry*0.83)
+            coat(ctx, liquid, [k.dark.color(), k.accent.color(), k.secondary.color()], angle: 1.1)
+            ctx.saveGState(); ctx.addPath(liquid); ctx.clip()
+            for i in 1...4 {
+                let grow = CGFloat(i) * 0.142 + (time * 0.69).truncatingRemainder(dividingBy: 0.14)
+                stroke(ctx, ellipse(-r*0.028, y, rx*grow, ry*grow), Self.chalk.color(0.68 - grow*0.76), r*0.009)
             }
-        case 2:
-            for i in 0..<6 {
-                let alpha = CGFloat(0.22 + Double(i) * 0.10)
-                ctx.setStrokeColor(look.tint.color(alpha))
-                ctx.setLineWidth(i.isMultiple(of: 2) ? 4 : 2)
-                ctx.saveGState()
-                ctx.rotate(by: CGFloat(dynamics * (0.36 + Double(i) * 0.22 + Double(sceneIndex) * 0.006)))
-                let r = radius * CGFloat(0.42 + Double(i) * 0.105)
-                ctx.addArc(center: .zero, radius: r, startAngle: .pi * 0.13, endAngle: .pi * 1.53, clockwise: false)
-                ctx.strokePath()
-                ctx.restoreGState()
+            ctx.restoreGState()
+        case .orbit:
+            let ball = ellipse(0, 0, r*0.58, r*0.58)
+            coat(ctx, ball, shell, angle: -0.77+camera*0.35)
+            ctx.saveGState(); ctx.addPath(ball); ctx.clip()
+            radial(ctx, center: point(-r*0.25,r*0.36), radius: r*0.91, colors: [Self.chalk.color(0.76), Self.chalk.color(0)])
+            for i in 0..<facets {
+                let y = r * (0.74 - CGFloat(i)*0.14)
+                stroke(ctx, ellipse(r*0.07,y,r*0.66,r*0.13), k.dark.color(0.13), r*0.013)
             }
-        default:
-            for level in 0..<4 {
-                let r = radius * CGFloat(0.38 + Double(level) * 0.20)
-                ctx.saveGState()
-                ctx.rotate(by: CGFloat(dynamics * (level.isMultiple(of: 2) ? 0.36 : -0.19) + Double(level) * 0.6))
-                ctx.setStrokeColor(look.tint.color(CGFloat(0.76 - Double(level) * 0.14)))
-                ctx.setLineWidth(3)
-                ctx.move(to: CGPoint(x: 0, y: r)); ctx.addLine(to: CGPoint(x: r, y: 0))
-                ctx.addLine(to: CGPoint(x: 0, y: -r)); ctx.addLine(to: CGPoint(x: -r, y: 0)); ctx.closePath()
-                ctx.strokePath()
-                ctx.restoreGState()
+            ctx.restoreGState()
+            ctx.saveGState(); ctx.rotate(by: -0.51 + camera*0.16)
+            for i in 0..<3 {
+                let f = CGFloat(i)*0.064
+                stroke(ctx, ellipse(0,0,r*(0.92+f),r*(0.28+f*0.31)), k.paper.color(0.87-f),r*0.015)
+            }
+            ctx.restoreGState()
+        case .folded, .ribbon, .crystal:
+            let span: CGFloat = form == .folded ? 0.84 : form == .ribbon ? 0.93 : 0.73
+            let bottom = point(-r*span, -r*0.51)
+            let top = point(r*(form == .ribbon ? 0.83 : 0.12), r*0.77)
+            let hinge = point(-r*(0.11+0.17*camera), -r*0.24 + r*0.07*sin(time*1.8))
+            let right = point(r*span, r*(form == .crystal ? -0.17 : -0.58))
+            let north = point(-r*0.39,r*0.44)
+            coat(ctx, polygon([bottom, north, top, hinge]), shell, angle: -1.06)
+            coat(ctx, polygon([bottom, hinge, right]), material, angle: -0.45)
+            coat(ctx, polygon([hinge, top, right]), [k.paper.color(), k.accent.color(), k.dark.color()], angle: 0.28)
+            let seam = CGMutablePath(); seam.move(to: bottom); seam.addLine(to: hinge); seam.addLine(to: top)
+            stroke(ctx, seam, Self.chalk.color(0.86), r*0.009)
+            for i in 0..<facets {
+                let f = CGFloat(i)/CGFloat(facets)
+                let s = CGMutablePath()
+                s.move(to: point(hinge.x + (top.x-hinge.x)*f, hinge.y+(top.y-hinge.y)*f))
+                s.addLine(to: point(right.x + (top.x-right.x)*f*0.80, right.y+(top.y-right.y)*f*0.80))
+                stroke(ctx, s, k.paper.color(0.12+f*0.25), r*0.004)
             }
         }
-        ctx.restoreGState()
-        switch subject {
-        case .abstract: break
-        case .phone:
-            phone(ctx, radius: radius, dynamics: dynamics, scene: sceneIndex, entrance: entrance)
-        case .coffee:
-            cup(ctx, radius: radius, dynamics: dynamics, entrance: entrance)
-        }
-        ctx.setFillColor(look.tint.color(0.92))
-        for i in 0..<8 {
-            let phase = dynamics * 0.79 + Double(i) * (Double.pi * 2 / 8)
-            let r = radius * CGFloat(0.92 + 0.15 * sin(dynamics * 0.88 + Double(i)))
-            let d = CGFloat(4 + i % 4 * 2)
-            ctx.fillEllipse(in: CGRect(x: CGFloat(cos(phase)) * r, y: CGFloat(sin(phase)) * r,
-                                        width: d, height: d))
-        }
-        ctx.restoreGState()
     }
 
-    private func phone(_ ctx: CGContext, radius r: CGFloat, dynamics: Double, scene: Int, entrance: CGFloat) {
-        ctx.saveGState()
-        let sway = CGFloat(sin(dynamics * 1.41))
-        let scale: CGFloat = scene.isMultiple(of: 3) ? 0.91 : scene % 3 == 1 ? 1.14 : 1.02
-        let zoom = scale * (0.92 + 0.08 * entrance)
-        ctx.scaleBy(x: zoom, y: zoom)
-        ctx.rotate(by: CGFloat(scene.isMultiple(of: 2) ? -0.22 : 0.14) + sway * 0.11)
-        let body = CGRect(x: -r * 0.50, y: -r * 0.86, width: r, height: r * 1.72)
-        let corner = r * 0.13
-
-        ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: sway * 4, height: -8), blur: 30, color: look.tint.color(0.73))
-        card(ctx, body.offsetBy(dx: -r * 0.055, dy: -r * 0.055), radius: corner,
-             fill: Self.dark.color(), stroke: look.tint.color(0.61))
-        ctx.restoreGState()
-        card(ctx, body, radius: corner, fill: LocalRGB(0.089, 0.13, 0.19).color(), stroke: look.tint.color(0.94))
-
-        let face = body.insetBy(dx: 4, dy: 4)
-        ctx.saveGState()
-        ctx.addPath(CGPath(roundedRect: face, cornerWidth: corner - 3, cornerHeight: corner - 3, transform: nil))
-        ctx.clip()
-        if let metallic = CGGradient(colorsSpace: Self.space,
-                                     colors: [Self.dark.color(), look.tint.color(0.36), Self.dark.color(0.67)] as CFArray,
-                                     locations: [0, 0.55, 1]) {
-            ctx.drawLinearGradient(metallic, start: CGPoint(x: body.minX + sway * r * 0.36, y: body.minY),
-                                   end: CGPoint(x: body.maxX, y: body.maxY), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-        }
-        let rail = body.minX + body.width * 0.29
-        for lens in 0..<3 {
-            let y = body.maxY - r * (0.30 + CGFloat(lens) * 0.29)
-            let ring = CGRect(x: rail - r * 0.118, y: y - r * 0.118, width: r * 0.236, height: r * 0.236)
-            ctx.setFillColor(Self.dark.color(0.96)); ctx.fillEllipse(in: ring)
-            ctx.setStrokeColor(Self.white.color(0.60)); ctx.setLineWidth(max(1.7, r * 0.017)); ctx.strokeEllipse(in: ring)
-            let glass = ring.insetBy(dx: r * 0.042, dy: r * 0.042)
-            ctx.setFillColor(LocalRGB(0.11, 0.20, 0.42).color()); ctx.fillEllipse(in: glass)
-            ctx.setFillColor(look.tint.color(0.79))
-            ctx.fillEllipse(in: CGRect(x: rail - r * 0.02 + sway * r * 0.026, y: y + r * 0.023,
-                                       width: r * 0.046, height: r * 0.046))
-        }
-        ctx.setFillColor(Self.white.color(0.86))
-        ctx.fillEllipse(in: CGRect(x: rail + r * 0.205, y: body.maxY - r * 0.36, width: r * 0.07, height: r * 0.07))
-        ctx.restoreGState()
-
-        let button = CGRect(x: body.maxX - 1, y: body.midY + r * 0.38, width: r * 0.031, height: r * 0.24)
-        card(ctx, button, radius: r * 0.013, fill: Self.white.color(0.79), stroke: nil)
-        ctx.restoreGState()
-    }
-
-    private func cup(_ ctx: CGContext, radius r: CGFloat, dynamics: Double, entrance: CGFloat) {
-        ctx.saveGState()
-        ctx.translateBy(x: 0, y: CGFloat(sin(dynamics * 1.15)) * r * 0.04 - r * 0.06)
-        ctx.scaleBy(x: 0.88 + entrance * 0.12, y: 0.88 + entrance * 0.12)
-        let warm = LocalRGB(1.0, 0.69, 0.41)
-        let saucer = CGRect(x: -r * 0.79, y: -r * 0.56, width: r * 1.57, height: r * 0.28)
-        ctx.setFillColor(Self.dark.color(0.93)); ctx.fillEllipse(in: saucer)
-        ctx.setStrokeColor(warm.color(0.73)); ctx.setLineWidth(3); ctx.strokeEllipse(in: saucer)
-        let handle = CGRect(x: r * 0.31, y: -r * 0.22, width: r * 0.43, height: r * 0.50)
-        ctx.setStrokeColor(warm.color(0.61)); ctx.setLineWidth(max(4, r * 0.072)); ctx.strokeEllipse(in: handle)
-        let body = CGMutablePath()
-        body.move(to: CGPoint(x: -r * 0.53, y: r * 0.30))
-        body.addQuadCurve(to: CGPoint(x: -r * 0.39, y: -r * 0.35), control: CGPoint(x: -r * 0.49, y: -r * 0.24))
-        body.addQuadCurve(to: CGPoint(x: r * 0.39, y: -r * 0.35), control: CGPoint(x: 0, y: -r * 0.62))
-        body.addQuadCurve(to: CGPoint(x: r * 0.53, y: r * 0.30), control: CGPoint(x: r * 0.49, y: -r * 0.23))
-        body.closeSubpath()
-        ctx.saveGState()
-        ctx.addPath(body); ctx.clip()
-        ctx.setFillColor(LocalRGB(0.29, 0.15, 0.11).color()); ctx.fill(body.boundingBox)
-        if let ceramic = CGGradient(colorsSpace: Self.space, colors: [warm.color(0.93), warm.color(0.02)] as CFArray,
-                                    locations: [0, 1]) {
-            ctx.drawLinearGradient(ceramic, start: CGPoint(x: -r * 0.73, y: r * 0.55),
-                                   end: CGPoint(x: r * 0.58, y: -r * 0.46), options: [.drawsAfterEndLocation])
-        }
-        ctx.restoreGState()
-        ctx.addPath(body); ctx.setStrokeColor(warm.color(0.78)); ctx.setLineWidth(3); ctx.strokePath()
-        let rim = CGRect(x: -r * 0.53, y: r * 0.18, width: r * 1.06, height: r * 0.24)
-        ctx.setFillColor(warm.color()); ctx.fillEllipse(in: rim)
-        ctx.setFillColor(LocalRGB(0.28, 0.12, 0.065).color())
-        ctx.fillEllipse(in: rim.insetBy(dx: r * 0.033, dy: r * 0.038))
-        for w in 0..<3 {
-            let x = CGFloat(w - 1) * r * 0.23
-            ctx.setStrokeColor(Self.white.color(CGFloat(0.36 - Double(w) * 0.05)))
-            ctx.setLineWidth(r * 0.022)
-            ctx.move(to: CGPoint(x: x, y: r * 0.47))
-            for j in 1...20 {
-                let t = Double(j) / 20
-                let curve = CGFloat(sin(t * 4.5 - dynamics * 1.37 + Double(w)))
-                ctx.addLine(to: CGPoint(x: x + curve * r * 0.10, y: r * CGFloat(0.47 + t * 0.43)))
+    private func materialStudy(_ ctx: CGContext, r: CGFloat, form: LocalCommercialArt.Form, facets: Int,
+                               time: CGFloat, camera: CGFloat, k: Tone) {
+        switch form {
+        case .slab, .orbit, .crystal:
+            let q = point(-r*0.07 + camera*r*0.16, r*0.049)
+            for i in 0..<facets {
+                let f = CGFloat(i)/CGFloat(facets)
+                let lens = ellipse(q.x,q.y,r*(1.10-f*0.85),r*(0.93-f*0.72))
+                let dark = i.isMultiple(of: 2) ? k.dark.color() : k.accent.color()
+                coat(ctx, lens, [Self.chalk.color(), k.secondary.color(), dark, k.dark.color()], angle: 0.45 + f + camera*0.27)
+                stroke(ctx,lens,k.paper.color(0.65 - f*0.41),r*0.007)
             }
-            ctx.strokePath()
+            let glass = ellipse(q.x,q.y,r*0.59,r*0.48)
+            ctx.saveGState(); ctx.addPath(glass); ctx.clip()
+            radial(ctx,center:point(q.x-r*0.22*cos(time*1.4),q.y+r*0.19),radius:r*0.53,
+                   colors:[Self.chalk.color(0.84), k.secondary.color(0.23), k.dark.color(0)])
+            ctx.restoreGState()
+            for i in 0..<24 {
+                let a = CGFloat(i) * .pi / 12 + camera*0.1
+                let d: CGFloat = i.isMultiple(of: 3) ? 0.080 : 0.049
+                let mark = CGMutablePath()
+                mark.move(to:point(q.x+cos(a)*r*1.024,q.y+sin(a)*r*0.862))
+                mark.addLine(to:point(q.x+cos(a)*r*(1.024-d),q.y+sin(a)*r*(0.862-d)))
+                stroke(ctx,mark,k.paper.color(0.68),r*0.005)
+            }
+        case .vessel, .ribbon, .folded:
+            for layer in (0..<facets).reversed() {
+                let f = CGFloat(layer) / CGFloat(facets)
+                let phase = time*(1.2 + f*0.33) + f*4
+                let p = CGMutablePath()
+                p.move(to: point(-r*1.63,-r*1.04+r*f*0.24))
+                p.addCurve(to:point(r*1.54,r*(0.36 + f*0.58)),
+                           control1:point(-r*0.43,r*(1.0 + sin(phase)*0.37)-r*f*0.8),
+                           control2:point(r*0.45,-r*(0.88 + cos(phase)*0.35)+r*f*0.6))
+                p.addLine(to:point(r*1.48,r*(0.42+f*0.70)))
+                p.addCurve(to:point(-r*1.60,-r*0.90+r*f*0.30),
+                           control1:point(r*0.11,-r*(0.67 + cos(phase)*0.33)+r*f*0.6),
+                           control2:point(-r*0.34,r*(1.12+sin(phase)*0.37)-r*f*0.6))
+                p.closeSubpath()
+                coat(ctx,p,[k.dark.color(),k.accent.color(),k.secondary.color(),k.paper.color()],angle:0.94+camera*0.26)
+                if layer.isMultiple(of: 2) { stroke(ctx,p,Self.chalk.color(0.50 - f*0.34),r*0.008) }
+            }
         }
-        ctx.restoreGState()
-    }
-
-    private func card(_ ctx: CGContext, _ rect: CGRect, radius: CGFloat, fill: CGColor, stroke: CGColor?) {
-        let p = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
-        ctx.addPath(p); ctx.setFillColor(fill); ctx.fillPath()
-        if let stroke { ctx.addPath(p); ctx.setStrokeColor(stroke); ctx.setLineWidth(1.5); ctx.strokePath() }
-    }
-
-    private func clipped(_ value: String, max: Int) -> String {
-        value.count > max ? String(value.prefix(max - 1)) + "…" : value
-    }
-    private func ease(_ x: Double) -> Double {
-        let v = min(max(x, 0), 1); return v * v * (3 - 2 * v)
     }
 }

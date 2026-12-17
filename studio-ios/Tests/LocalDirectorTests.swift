@@ -1,22 +1,36 @@
+#if canImport(UIKit)
 import XCTest
 @testable import WatadStudio
 
 final class LocalDirectorTests: XCTestCase {
-    func testArabicPhoneAdvertisementDoesNotInventSpecs() {
-        let plan = LocalStudioDirector.offlineTemplates(idea: "إعلان لسامسونج s26 الترا", language:.ar, previous:nil)
-        XCTAssertEqual(plan.scenes.count,3)
-        XCTAssertTrue(plan.scenes.allSatisfy { $0.motif == "phone" })
-        XCTAssertTrue(plan.scenes[0].narration.contains("سامسونج"))
-        XCTAssertTrue(plan.scenes[2].title.contains("غير رسمي"))
-        XCTAssertFalse(plan.scenes.map(\.narration).joined().contains("ميغابكسل"))
+    func testArabicBriefUsesItsOwnSubjectAndNoProductClaims() {
+        let plan = LocalStudioDirector.offlineTemplates(idea: "إعلان عن بلور بيتنا", language: .ar, previous: nil)
+        XCTAssertEqual(plan.scenes.count, 3)
+        XCTAssertEqual(plan.title, "بلور بيتنا")
+        XCTAssertFalse(plan.usedDeviceAI)
+        XCTAssertTrue(plan.scenes.allSatisfy { $0.motif == "crystal" })
+        XCTAssertTrue(plan.scenes.last?.narration.contains("تصوّر بصري تجريبي") == true)
+        XCTAssertFalse(plan.scenes.map(\.narration).joined().contains("سامسونج"))
     }
 
-    func testOfflineAspectAndPacingRevisionPreserveWords() throws {
-        let plan = LocalStudioDirector.offlineTemplates(idea:"Coffee in Baghdad",language:.en,previous:nil)
-        let revised = try XCTUnwrap(LocalStudioDirector.revision("make it faster", previous:plan))
-        XCTAssertEqual(revised.scenes,plan.scenes)
-        XCTAssertGreaterThan(revised.speed,1)
-        XCTAssertEqual(LocalStudioDirector.chosenFormat("حوّله أفقي",current:.vertical),.landscape)
-        XCTAssertNil(LocalStudioDirector.revision("Write about data",previous:plan))
+    func testEnglishUnrelatedBriefAndPacingRevisionPreserveWords() throws {
+        let plan = LocalStudioDirector.offlineTemplates(idea: "Make an ad for paper folding classes", language: .en, previous: nil)
+        XCTAssertEqual(plan.scenes.count, 3)
+        XCTAssertEqual(plan.title, "paper folding classes")
+        XCTAssertTrue(plan.scenes.allSatisfy { $0.motif == "folded" })
+        XCTAssertFalse(plan.usedDeviceAI)
+        let revised = try XCTUnwrap(LocalStudioDirector.revision("make it faster", previous: plan))
+        XCTAssertEqual(revised.scenes, plan.scenes)
+        XCTAssertGreaterThan(revised.speed, 1)
+        XCTAssertEqual(LocalStudioDirector.chosenFormat("حوّله أفقي", current: .vertical), .landscape)
+        XCTAssertNil(LocalStudioDirector.revision("Write about data", previous: plan))
+    }
+
+    func testUnknownBriefKeepsItsNameWithoutUnsafeInventedClaims() {
+        let plan = LocalStudioDirector.offlineTemplates(idea: "Project Oscillora", language: .en, previous: nil)
+        XCTAssertEqual(plan.title, "Project Oscillora")
+        XCTAssertEqual(Set(plan.scenes.map(\.narration)).count, 3)
+        XCTAssertFalse(plan.scenes.map(\.narration).joined().contains("guaranteed"))
     }
 }
+#endif

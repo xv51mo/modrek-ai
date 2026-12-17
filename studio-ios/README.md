@@ -49,3 +49,16 @@ Set these on the WatadStudio target or as `xcodebuild` build-setting overrides. 
 - Register the app in App Store Connect, add screenshots, access/reviewer instructions, policies and subscriptions, then archive the signed Release build and send it to TestFlight using a verified Apple Developer team. Verify the uploaded build appears and passes internal testing before requesting App Review. Follow [Apple's review and account deletion requirements](https://developer.apple.com/app-store/review/guidelines/).
 
 **Verified on Linux:** project YAML/plist, icon format, privacy manifest, shell scripts and Swift grammar. These checks are not an Xcode compile, simulator/device run, signing, active subscriptions, or a TestFlight upload. No production endpoint, team, signed build, purchase, or submission is claimed here.
+
+## 0.3.0: professional generation versus device demo
+
+The primary composer uses a configured secure WATAD server and requires actual neural
+narration, generated visual assets, and a usable MP4. If the capability is unavailable,
+it does not fall back silently. Explicit **Demo** is a separate offline procedural
+illustration mode with system speech/music; it is not the production AI path.
+The native motion uses licensed EffectCraft timing references (see App/ThirdParty)
+and generic, topic-aware spatial choreography; example app tests are not product templates.
+
+An unsigned archive is not functional professional hosting or TestFlight. Set
+`WATAD_API_BASE_URL` only to a real, authenticated, reviewed HTTPS server with the
+matching job protocol, then verify a fresh brief to MP4 before shipping.

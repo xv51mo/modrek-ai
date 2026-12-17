@@ -61,9 +61,44 @@ struct StudioJob: Codable, Identifiable, Equatable {
     let mode: Mode
     let videoUrl: String?
     let error: String?
+    var narration: NarrationProof? = nil
+    var creative: CreativeProof? = nil
+
+    func professionalAsset(expectedLocale: StudioLanguage?) throws -> String {
+        guard status == .ready, stage == .ready, mode != .demo,
+              let narration, narration.kind == "neural", narration.validProvider,
+              let creative, creative.kind == "ai", creative.visuals == "generated",
+              expectedLocale == nil || expectedLocale == narration.locale
+        else { throw StudioFailure.professionalProof }
+        // Only fetch this job's immutable media route on the authenticated origin.
+        guard UUID(uuidString: id)?.uuidString.lowercased() == id,
+              let videoUrl, videoUrl == "/api/jobs/\(id)/video" else { throw StudioFailure.invalidAsset }
+        return videoUrl
+    }
 
     enum Mode: String, Codable { case demo, local, live }
     var fraction: Double { progress.isFinite ? min(1, max(0, progress / 100)) : 0 }
+}
+
+struct NarrationProof: Codable, Equatable {
+    let kind: String
+    let locale: StudioLanguage
+    let provider: String
+
+    var validProvider: Bool {
+        guard (1...76).contains(provider.utf8.count), let first = provider.utf8.first,
+              Self.isLetterOrDigit(first) else { return false }
+        return provider.utf8.allSatisfy { Self.isLetterOrDigit($0) || [45, 46, 95].contains($0) }
+    }
+
+    private static func isLetterOrDigit(_ value: UInt8) -> Bool {
+        (48...57).contains(value) || (97...122).contains(value)
+    }
+}
+
+struct CreativeProof: Codable, Equatable {
+    let kind: String
+    let visuals: String
 }
 
 struct SubmitIdea: Encodable {
@@ -80,12 +115,18 @@ struct SubmitIdea: Encodable {
     let parentId: String?
     let locale: StudioLanguage
     var providerConsent: Bool? = nil
+    var requireNeuralNarration: Bool? = nil
 }
 
 struct ServiceSession: Decodable {
     let mode: StudioJob.Mode
     let authRequired: Bool
     let authenticated: Bool
+    var professionalNarrationLocales: [String]? = nil
+
+    func allowsProfessionalNarration(in locale: StudioLanguage) -> Bool {
+        mode != .demo && professionalNarrationLocales?.contains(locale.rawValue) == true
+    }
 }
 
 struct AppleExchange: Encodable {
@@ -120,10 +161,23 @@ enum SubscriptionGrant: Equatable { case cloud, sandbox, unconfirmed }
 
 enum StudioFailure: LocalizedError {
     case configuration, invalidResponse, invalidAsset, tookTooLong, photosDenied, appleCredential, sessionStorage, localRender
+    case professionalUnavailable, professionalLanguageUnavailable, professionalProof, invalidNarration
     case http(Int, String?)
     func message(_ language: StudioLanguage) -> String {
         switch self {
         case .localRender: return language.text("ما اكتمل إخراج الفيديو على الجهاز. تأكد من مساحة التخزين وحاول مجدداً.", "On-device export did not finish. Check available storage and try again.")
+        case .professionalUnavailable: return language.text(
+            "الإنتاج الاحترافي يحتاج خادم وتد مهيّأ بمحرك ذكاء وصوت عصبي. ما تم إنتاج فيديو أو استخدام صوت بديل.",
+            "Professional production needs a configured Watad server with verified AI and neural narration. No video or substitute voice was produced.")
+        case .professionalLanguageUnavailable: return language.text(
+            "الخادم ما يوفّر حالياً إنتاج احترافي موثّق لهاللغة. فكرتك بعدها موجودة؛ ما أرسلناها للإنتاج وما بدّلنا الصوت.",
+            "The server doesn’t currently offer verified professional production in this language. Your idea is still here; it wasn’t submitted or switched to another voice.")
+        case .professionalProof: return language.text(
+            "ما تأكدنا أن الفيديو بيه إخراج بالذكاء الاصطناعي وتصميم فعلي وتعليق عصبي. ما نشرنا الملف.",
+            "We couldn’t verify AI direction, real artwork, and neural narration. The file wasn’t released.")
+        case .invalidNarration: return language.text(
+            "الصوت في ملف الفيديو تالف أو غير مسموع. ما عرضنا الملف وما استبدلنا صوته.",
+            "The exported audio is damaged or inaudible. The file wasn’t released and no voice was substituted.")
         case .configuration: return language.text("رابط خادم وتد غير مُهيّأ في هذا الإصدار.", "This build has no valid Watad server configured.")
         case .invalidResponse: return language.text("استجابة الخادم غير مكتملة. جرّب مجدداً.", "The server response was incomplete. Try again.")
         case .invalidAsset: return language.text("ملف الفيديو غير متاح أو الرابط غير آمن.", "The video is unavailable or its link is not safe.")
@@ -133,6 +187,7 @@ enum StudioFailure: LocalizedError {
         case .sessionStorage: return language.text("تعذّر حفظ جلسة الحساب بأمان.", "Could not securely store the account session.")
         case .http(let code, let detail):
             if code == 401 { return language.text("الجلسة انتهت أو تحتاج تسجيل دخول.", "Sign in to continue, or sign in again if your session expired.") }
+            if code == 503 { return StudioFailure.professionalUnavailable.message(language) }
             if code == 429 { return language.text("عدد الطلبات بلغ الحد مؤقتاً. جرّب بعد فترة.", "The request limit was reached. Try again later.") }
             if code == 404 { return language.text("المهمة أو الخدمة غير موجودة على هذا الخادم.", "The job or service was not found on this server.") }
             return detail ?? language.text("الخادم رجّع خطأ (\(code)).", "The server returned an error (\(code)).")

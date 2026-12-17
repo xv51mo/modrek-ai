@@ -6,6 +6,8 @@ import SwiftUI
 
 @MainActor
 final class StudioModel: ObservableObject {
+    enum ExportKind { case offlineDemo, professional }
+
     struct Message: Identifiable, Equatable {
         enum Role: Equatable { case viewer, director }
         let id = UUID()
@@ -25,11 +27,11 @@ final class StudioModel: ObservableObject {
     @Published private(set) var preview: URL?
     @Published private(set) var previewFormat: StudioFormat = .vertical
     @Published private(set) var localProgress: Double? = nil
-    @Published private(set) var previewUsesDeviceAI = false
-    @Published private(set) var previewMode: StudioJob.Mode?
+    @Published private(set) var previewKind: ExportKind?
     @Published private(set) var session: StudioSession?
     @Published var notice: String?
     @Published var consentPrompt = false
+    @Published private(set) var consentNeedsGoogle = false
     @Published private(set) var accountBusy = false
     @Published private(set) var saving = false
 
@@ -62,7 +64,7 @@ final class StudioModel: ObservableObject {
     private var contentLanguage: StudioLanguage?
     private var generation = UUID()
     private var challenge: AppleChallenge?
-    private var proposedLiveText: String?
+    private var proposedConsent: (text: String, mode: StudioJob.Mode)?
     private var isRestored = false
     private var persistenceKey: String { "Watad.activeJob." + config.sessionKey }
 
@@ -79,7 +81,10 @@ final class StudioModel: ObservableObject {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         return !busy && SubmitIdea.isValid(text)
     }
-    var previewIsPrevious: Bool { preview != nil && busy && (job?.id != lastCompletedID || currentStage == .queued) }
+    var previewIsPrevious: Bool {
+        preview != nil && (currentStage == .failed || (busy && (job?.id != lastCompletedID || currentStage == .queued)))
+    }
+    var canRunOfflineDemo: Bool { canSubmit && config.endpoint == nil && jobID == nil }
     var canCheck: Bool { !busy && jobID != nil && job?.status != .failed && (job?.status != .ready || preview == nil) }
 
     func restoreOnce() {
@@ -91,9 +96,13 @@ final class StudioModel: ObservableObject {
         }
     }
 
-    func submit(acceptedLive: Bool = false) {
+    func submit(acceptedProvider: Bool = false) {
         guard canSubmit else { return }
-        guard config.endpoint != nil else { produceOnDevice(); return }
+        guard config.endpoint != nil else {
+            currentStage = .failed
+            show(StudioFailure.professionalUnavailable)
+            return
+        }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         localProgress = nil
         let parentID = lastCompletedID
@@ -108,16 +117,20 @@ final class StudioModel: ObservableObject {
                 let service = try await api.serviceSession()
                 try Task.checkCancellation()
                 guard run == generation else { return }
-                if service.authRequired, !service.authenticated {
-                    throw StudioFailure.http(401, nil)
+                guard service.allowsProfessionalNarration(in: locale) else {
+                    throw StudioFailure.professionalLanguageUnavailable
                 }
-                if service.mode == .live, (!acceptedLive || proposedLiveText != text) {
-                    proposedLiveText = text
+                guard service.authRequired, service.authenticated,
+                      let token = session?.accessToken, !token.isEmpty
+                else { throw StudioFailure.http(401, nil) }
+                if !acceptedProvider || proposedConsent?.text != text || proposedConsent?.mode != service.mode {
+                    proposedConsent = (text, service.mode)
+                    consentNeedsGoogle = service.mode == .live
                     consentPrompt = true
                     stop(run)
                     return
                 }
-                proposedLiveText = nil
+                proposedConsent = nil
                 // Consent covers this exact captured text only.
                 guard text == draft.trimmingCharacters(in: .whitespacesAndNewlines) else {
                     stop(run)
@@ -125,8 +138,10 @@ final class StudioModel: ObservableObject {
                 }
                 currentStage = .queued
                 let entry = SubmitIdea(idea: text, format: outputFormat, parentId: parentID, locale: locale,
-                                       providerConsent: service.mode == .live ? true : nil)
+                                       providerConsent: service.mode == .live ? true : nil,
+                                       requireNeuralNarration: true)
                 let submitted = try await api.start(entry)
+                guard submitted.mode == service.mode else { throw StudioFailure.professionalProof }
                 try Task.checkCancellation()
                 guard run == generation else { return }
                 sent = true
@@ -134,18 +149,21 @@ final class StudioModel: ObservableObject {
                 if draft.trimmingCharacters(in: .whitespacesAndNewlines) == text { draft = "" }
                 messages.append(Message(role: .viewer, text: text))
                 setActiveID(submitted.id)
-                try await observe(submitted, api: api, run: run)
+                try await observe(submitted, api: api, run: run, expectedLocale: locale)
             } catch {
                 guard run == generation, !Task.isCancelled else { return }
-                if !sent { currentStage = nil }
+                currentStage = .failed
+                if sent, draft.isEmpty { draft = text }
                 show(error)
             }
             stop(run)
         }
     }
 
-    func produceOnDevice() {
-        guard canSubmit else { return }
+    func cancelProviderConsent() { proposedConsent = nil }
+
+    func produceOnDeviceDemo() {
+        guard canRunOfflineDemo else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let previous = previousLocalPlan
         let locale = previous?.language ?? StudioLanguage.languageOfIdea(text, fallback: language)
@@ -183,22 +201,21 @@ final class StudioModel: ObservableObject {
                 preview = file
                 output = nil
                 previewFormat = outputFormat
-                previewMode = .local
-                previewUsesDeviceAI = plan.usedDeviceAI
+                previewKind = .offlineDemo
                 previousLocalPlan = plan
                 currentStage = .ready
                 if !result.hasNarration {
                     messages.append(Message(role: .director, text: language.text(
-                        "جهز الفيديو على جهازك بكلمات على الشاشة وموسيقى. صوت القراءة ما كان متاح لهاللغة، فما ضفت تعليق صوتي.",
-                        "Your on-device video is ready with captions and music. The system voice was unavailable, so there is no narration.")))
+                        "جهز الفيديو التجريبي بكلمات على الشاشة وموسيقى فقط. ما بيه تعليق صوتي، ومو نتيجة الإنتاج الاحترافي.",
+                        "Your offline demo uses captions and music only. It has no narration and isn’t a professional export.")))
                     stop(run)
                     return
                 }
                 messages.append(Message(role: .director, text: plan.usedDeviceAI
-                    ? language.text("جهز الفيديو على جهازك باستخدام نموذج Apple المحلي وصوت النظام. ما انرسلت الفكرة لأي خادم.",
-                                    "Your video was made on this iPhone with Apple's on-device model and the system voice. Nothing was sent to a server.")
-                    : language.text("جهز الفيديو على جهازك بتصميم وقالب تلقائي وصوت النظام، بدون خادم.",
-                                    "Your video was made on this iPhone with automatic templates and the system voice. No server was used.")))
+                    ? language.text("جهز الفيديو التجريبي بنموذج Apple المحلي وصوت النظام. ما انرسلت الفكرة لأي خادم؛ مو تصدير احترافي.",
+                                    "Your demo used Apple’s on-device model and system voice. Nothing was sent to a server; this is not a professional export.")
+                    : language.text("جهز الفيديو التجريبي بقوالب تلقائية وصوت النظام، بدون خادم. مو تصدير احترافي.",
+                                    "Your demo used templates and the system voice, without a server. This is not a professional export.")))
             } catch {
                 if let output { try? FileManager.default.removeItem(at: output) }
                 guard self.generation == run, !Task.isCancelled else { return }
@@ -232,6 +249,7 @@ final class StudioModel: ObservableObject {
         let run = begin()
         work = Task {
             do {
+                guard let token = session?.accessToken, !token.isEmpty else { throw StudioFailure.http(401, nil) }
                 let api = try client()
                 let status = try await api.status(id: id)
                 guard run == generation else { return }
@@ -243,6 +261,7 @@ final class StudioModel: ObservableObject {
                 try await observe(status, api: api, run: run)
             } catch {
                 guard run == generation, !Task.isCancelled else { return }
+                currentStage = .failed
                 show(error)
             }
             stop(run)
@@ -267,26 +286,31 @@ final class StudioModel: ObservableObject {
         UserDefaults.standard.set(id, forKey: persistenceKey)
     }
 
-    private func observe(_ initial: StudioJob, api: StudioAPI, run: UUID) async throws {
+    private func observe(_ initial: StudioJob, api: StudioAPI, run: UUID,
+                         expectedLocale: StudioLanguage? = nil) async throws {
+        guard initial.mode != .demo else { throw StudioFailure.professionalProof }
         var result = initial
         for _ in 0..<240 {
             try Task.checkCancellation()
             guard run == generation, result.id == jobID else { throw CancellationError() }
+            guard result.mode == initial.mode else { throw StudioFailure.professionalProof }
             job = result
-            currentStage = result.stage
+            currentStage = result.status == .ready ? .render : result.stage
             switch result.status {
             case .queued, .running:
                 try await Task.sleep(for: .seconds(2))
                 result = try await api.status(id: result.id)
             case .failed:
+                currentStage = .failed
+                if draft.isEmpty { draft = result.idea }
                 messages.append(Message(role: .director, text: result.error ?? StudioStage.failed.label(language)))
                 return
             case .ready:
-                guard let asset = result.videoUrl else { throw StudioFailure.invalidResponse }
-                if preview != nil, result.id == lastCompletedID { return }
+                let asset = try result.professionalAsset(expectedLocale: expectedLocale)
+                if preview != nil, result.id == lastCompletedID { currentStage = .ready; return }
                 let file = try await api.download(video: asset)
                 do {
-                    guard try await AVURLAsset(url: file).load(.isPlayable) else { throw StudioFailure.invalidAsset }
+                    try await ProfessionalMedia.validate(file, format: result.format)
                     try Task.checkCancellation()
                     guard run == generation else { throw CancellationError() }
                 } catch {
@@ -297,14 +321,13 @@ final class StudioModel: ObservableObject {
                 try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
                 preview = file
                 previewFormat = result.format
-                previewMode = result.mode
-                previewUsesDeviceAI = false
+                previewKind = .professional
+                currentStage = .ready
+                contentLanguage = result.narration?.locale ?? contentLanguage
                 lastCompletedID = result.id
-                messages.append(Message(role: .director, text: result.mode == .demo
-                    ? language.text("الفيديو التجريبي جاهز. تگدر تكتب تعديل ويظل كل المونتاج تلقائي.",
-                                    "Your demo video is ready. Reply with a change and I’ll handle the edit.")
-                    : language.text("الفيديو جاهز. عاينه أو احفظه أو اطلب أي تعديل من المحادثة.",
-                                    "Your video is ready. Preview or save it, or reply with an edit.")))
+                messages.append(Message(role: .director, text: language.text(
+                    "الفيديو جاهز بتعليق عصبي. عاينه أو احفظه، أو اطلب تعديل من المحادثة.",
+                    "Your video is ready with neural narration. Preview it, save it, or ask for an edit.")))
                 return
             }
         }
@@ -320,18 +343,17 @@ final class StudioModel: ObservableObject {
         messages = []
         job = nil
         currentStage = nil
-        proposedLiveText = nil
+        proposedConsent = nil
         consentPrompt = false
         jobID = nil
         lastCompletedID = nil
         previousLocalPlan = nil
         localProgress = nil
-        previewUsesDeviceAI = false
         contentLanguage = nil
         UserDefaults.standard.removeObject(forKey: persistenceKey)
         if let preview { try? FileManager.default.removeItem(at: preview) }
         preview = nil
-        previewMode = nil
+        previewKind = nil
         notice = nil
     }
 

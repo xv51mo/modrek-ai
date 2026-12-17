@@ -56,13 +56,13 @@ jobs:
           STAGE="$RUNNER_TEMP/WatadPackage"
           mkdir -p "$STAGE/Payload"
           ditto "$APP" "$STAGE/Payload/WatadStudio.app"
-          (cd "$STAGE"; /usr/bin/zip -q -r "$GITHUB_WORKSPACE/WATAD-Studio-Offline-Unsigned.ipa" Payload)
-          /usr/bin/unzip -t "$GITHUB_WORKSPACE/WATAD-Studio-Offline-Unsigned.ipa" | tail -1
-          shasum -a 256 "$GITHUB_WORKSPACE/WATAD-Studio-Offline-Unsigned.ipa"
+          (cd "$STAGE"; /usr/bin/zip -q -r "$GITHUB_WORKSPACE/WATAD-Studio-0.3.0-Unsigned.ipa" Payload)
+          /usr/bin/unzip -t "$GITHUB_WORKSPACE/WATAD-Studio-0.3.0-Unsigned.ipa" | tail -1
+          shasum -a 256 "$GITHUB_WORKSPACE/WATAD-Studio-0.3.0-Unsigned.ipa"
       - name: Upload the raw IPA
         uses: actions/upload-artifact@v7
         with:
-          path: WATAD-Studio-Offline-Unsigned.ipa
+          path: WATAD-Studio-0.3.0-Unsigned.ipa
           archive: false
           retention-days: 7
           if-no-files-found: error
@@ -93,6 +93,9 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/WatadSimBuild" -parallel-testing-enabled NO \
             -resultBundlePath "$RUNNER_TEMP/WatadOfflineTests.xcresult" \
             -only-testing:WatadStudioTests/LocalDirectorTests \
+            -only-testing:WatadStudioTests/LocalCommercialMotionTests \
+            -only-testing:WatadStudioTests/StudioContractTests \
+            -only-testing:WatadStudioTests/ProfessionalMediaTests \
             -only-testing:WatadStudioTests/LocalStudioRendererTests \
             -only-testing:WatadStudioUITests/StudioSmokeUITests/testOfflineArabicBriefProducesMP4Controls \
             CODE_SIGNING_ALLOWED=NO WATAD_API_BASE_URL= WATAD_APPLE_AUTH=NO WATAD_SUBSCRIPTIONS=NO test
