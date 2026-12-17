@@ -1,5 +1,6 @@
 import AudioToolbox
 import AVFoundation
+import CoreGraphics
 import CoreMedia
 import Foundation
 

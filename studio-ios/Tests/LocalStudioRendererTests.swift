@@ -60,14 +60,30 @@ final class LocalStudioRendererTests: XCTestCase {
             context.interpolationQuality = .high
             context.draw(image, in: CGRect(x: 0, y: 0, width: n, height: n))
         }
-        return stride(from: 0, to: rgba.count, by: 4).map { position in
-            UInt8((54 * Int(rgba[position]) + 183 * Int(rgba[position+1]) + 19 * Int(rgba[position+2])) / 256)
+        var output: [UInt8] = []
+        output.reserveCapacity(n * n)
+        for position in stride(from: 0, to: rgba.count, by: 4) {
+            let red: Int = Int(rgba[position])
+            let green: Int = Int(rgba[position + 1])
+            let blue: Int = Int(rgba[position + 2])
+            let weightedRed: Int = 54 * red
+            let weightedGreen: Int = 183 * green
+            let weightedBlue: Int = 19 * blue
+            let luma: Int = (weightedRed + weightedGreen + weightedBlue) / 256
+            output.append(UInt8(luma))
         }
+        return output
     }
 
     private func distance(_ lhs: [UInt8], _ rhs: [UInt8]) -> Double {
-        let absolute = zip(lhs, rhs).map { abs(Int($0.0) - Int($0.1)) }.reduce(0, +)
-        return Double(absolute) / Double(lhs.count)
+        precondition(lhs.count == rhs.count && !lhs.isEmpty)
+        var total: Int = 0
+        for index in lhs.indices {
+            let first: Int = Int(lhs[index])
+            let second: Int = Int(rhs[index])
+            total += abs(first - second)
+        }
+        return Double(total) / Double(lhs.count)
     }
 
 }
