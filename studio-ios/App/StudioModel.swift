@@ -32,6 +32,27 @@ final class StudioModel: ObservableObject {
     @Published private(set) var saving = false
 
     let config = StudioConfiguration()
+    @Published private(set) var configuredOrigin = UserDefaults.standard.string(forKey: "Watad.manualOrigin") ?? ""
+    func setManualOrigin(_ text: String) -> Bool {
+        guard config.allowsManualEndpoint, !busy, !saving, !accountBusy else { return false }
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !value.isEmpty {
+            guard let target = StudioEndpoint(configuration: value),
+                  target.baseURL.path.isEmpty || target.baseURL.path == "/" else {
+                notice = language.text("اكتب رابط HTTPS للخادم، بدون مسار أو كلمة مرور.",
+                                       "Enter an HTTPS server origin with no path or password.")
+                return false
+            }
+        }
+        if value == configuredOrigin { return true }
+        newProject()
+        UserDefaults.standard.set(value, forKey: "Watad.manualOrigin")
+        configuredOrigin = value
+        session = nil
+        isRestored = false
+        restoreOnce()
+        return true
+    }
     private var work: Task<Void, Never>?
     private var jobID: String?
     private var lastCompletedID: String?

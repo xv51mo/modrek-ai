@@ -152,9 +152,7 @@ private struct StudioView: View {
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 14) {
             Image(systemName: "sparkles.tv").font(.system(size: 26, weight: .medium)).foregroundStyle(Color.studioAccent)
-            Text(lang.text("فكرة وحدة.
-فيديو كامل.", "One idea.
-A finished video."))
+            Text(lang.text("فكرة وحدة.\nفيديو كامل.", "One idea.\nA finished video."))
                 .font(.system(.largeTitle, design: .rounded, weight: .bold))
                 .foregroundStyle(.white)
                 .accessibilityAddTraits(.isHeader)
@@ -346,6 +344,8 @@ private struct AccountSheet: View {
     @StateObject private var subscriptions = Subscriptions()
     @Environment(\.dismiss) private var dismiss
     @State private var confirmDelete = false
+    @State private var serverOrigin = ""
+    @State private var originInvalid = false
     private var lang: StudioLanguage { model.language }
 
     var body: some View {
@@ -355,6 +355,23 @@ private struct AccountSheet: View {
                     Picker(lang.text("لغة الواجهة", "Interface language"), selection: $model.language) {
                         Text("العربية").tag(StudioLanguage.ar)
                         Text("English").tag(StudioLanguage.en)
+                    }
+                }
+                if model.config.allowsManualEndpoint {
+                    Section(lang.text("خادم الاستوديو", "Studio server")) {
+                        TextField("https://studio.example.com", text: $serverOrigin)
+                            .textContentType(.URL).keyboardType(.URL)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .environment(\.layoutDirection, .leftToRight)
+                        Button(lang.text("حفظ عنوان الخادم", "Save server address")) {
+                            originInvalid = !model.setManualOrigin(serverOrigin)
+                            if !originInvalid { dismiss() }
+                        }
+                        .disabled(model.busy || model.saving || model.accountBusy)
+                        if originInvalid {
+                            Text(lang.text("استخدم عنوان HTTPS بدون مسار أو اسم مستخدم.", "Use an HTTPS origin without a path or username."))
+                                .foregroundStyle(.red)
+                        }
                     }
                 }
                 Section(lang.text("الحساب", "Account")) {
@@ -432,6 +449,7 @@ private struct AccountSheet: View {
                     Button(lang.text("تم", "Done")) { dismiss() }
                 }
             }
+            .onAppear { serverOrigin = model.configuredOrigin }
             .task(id: model.session?.appAccountToken) { await subscriptions.open(lang, session: model.session) }
             .alert(lang.text("تحذف حساب وتد نهائياً؟", "Permanently delete your Watad account?"),
                    isPresented: $confirmDelete) {

@@ -7,7 +7,11 @@ struct StudioConfiguration {
     private func value(_ name: String) -> String? {
         Bundle.main.object(forInfoDictionaryKey: name) as? String
     }
+    var allowsManualEndpoint: Bool { (value("WatadAPIBaseURL") ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var endpoint: StudioEndpoint? {
+        if allowsManualEndpoint {
+            return StudioEndpoint(configuration: UserDefaults.standard.string(forKey: "Watad.manualOrigin"))
+        }
         #if DEBUG
         return StudioEndpoint(configuration: value("WatadAPIBaseURL"), allowLocalHTTP: true)
         #else

@@ -15,7 +15,7 @@ Set these on the WatadStudio target or as `xcodebuild` build-setting overrides. 
 
 | Setting | Purpose |
 | --- | --- |
-| `WATAD_API_BASE_URL` | Studio's HTTPS API origin (no embedded user/password or API key). Use a trusted certificate. Release has no default URL, and does not accept plain HTTP. |
+| `WATAD_API_BASE_URL` | Studio's HTTPS API origin (no embedded user/password or API key). Use a trusted certificate. Release has no default URL and does not accept plain HTTP. An unsigned build without a preset server lets you enter a trusted HTTPS origin in the studio settings. |
 | `WATAD_BUNDLE_ID` | Registered Apple bundle ID, same as the server-side Apple client ID when enabling sign-in. The checked-in value is a proposed identifier, not verified ownership. |
 | `DEVELOPMENT_TEAM` | Apple Developer team's identifier for signing. |
 | `WATAD_APPLE_AUTH=YES` | Enable the Apple button only after the identity exchange and deletion service are deployed, tested and correctly configured. Add `CODE_SIGN_ENTITLEMENTS=Config/AppleSignIn.entitlements`, enable the capability for that App ID, and sign with the matching provisioning profile. |

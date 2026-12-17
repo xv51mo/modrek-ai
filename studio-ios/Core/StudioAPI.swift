@@ -51,7 +51,7 @@ struct StudioAPI {
               (try temp.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) > 0
         else { throw StudioFailure.invalidAsset }
         let destination = FileManager.default.temporaryDirectory
-            .appendingPathComponent("Watad-(UUID().uuidString.lowercased()).mp4")
+            .appendingPathComponent("Watad-\(UUID().uuidString.lowercased()).mp4")
         try FileManager.default.moveItem(at: temp, to: destination)
         return destination
     }
@@ -59,7 +59,7 @@ struct StudioAPI {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = method
         request.setValue(accept, forHTTPHeaderField: "Accept")
-        if let accessToken, !accessToken.isEmpty { request.setValue("Bearer (accessToken)", forHTTPHeaderField: "Authorization") }
+        if let accessToken, !accessToken.isEmpty { request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization") }
         if let body {
             request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")

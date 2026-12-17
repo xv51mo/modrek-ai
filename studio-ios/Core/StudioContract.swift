@@ -134,7 +134,7 @@ enum StudioFailure: LocalizedError {
             if code == 401 { return language.text("الجلسة انتهت أو تحتاج تسجيل دخول.", "Sign in to continue, or sign in again if your session expired.") }
             if code == 429 { return language.text("عدد الطلبات بلغ الحد مؤقتاً. جرّب بعد فترة.", "The request limit was reached. Try again later.") }
             if code == 404 { return language.text("المهمة أو الخدمة غير موجودة على هذا الخادم.", "The job or service was not found on this server.") }
-            return detail ?? language.text("الخادم رجّع خطأ ((code)).", "The server returned an error ((code)).")
+            return detail ?? language.text("الخادم رجّع خطأ (\(code)).", "The server returned an error (\(code)).")
         }
     }
     var errorDescription: String? { message(.system) }
