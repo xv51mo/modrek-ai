@@ -1,0 +1,7 @@
+node_modules
+.next
+.watad-jobs
+.watad-private
+.env*
+*.tsbuildinfo
+tests

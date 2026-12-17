@@ -1,0 +1,7 @@
+*.xcodeproj/
+DerivedData/
+.local/
+xcuserdata/
+*.xcuserstate
+.build/
+.swiftpm/

@@ -1,0 +1,11 @@
+/node_modules
+/.next
+/.watad-jobs
+/.watad-private
+/*.tsbuildinfo
+/.env*
+!/.env.example
+
+/playwright-report
+/test-results
+/next-env.d.ts
