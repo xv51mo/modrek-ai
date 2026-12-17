@@ -46,8 +46,10 @@ jobs:
           test -d "$APP"
           EXEC=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Info.plist")
           test -x "$APP/$EXEC"
-          xcrun lipo -verify_arch arm64 "$APP/$EXEC"
-          xcrun vtool -show-build "$APP/$EXEC" | grep -Eiq 'platform[[:space:]]+IOS([[:space:]]|$)'
+          xcrun lipo "$APP/$EXEC" -verify_arch arm64
+          HEADER=$(xcrun vtool -show-build "$APP/$EXEC")
+          printf '%s\n' "$HEADER"
+          grep -Eiq 'platform[[:space:]]+IOS([[:space:]]|$)' <<< "$HEADER"
           /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist"
           test ! -e "$APP/embedded.mobileprovision"
           STAGE="$RUNNER_TEMP/WatadPackage"
