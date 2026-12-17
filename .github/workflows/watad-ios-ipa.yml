@@ -1,0 +1,65 @@
+name: WATAD iPhone IPA (unsigned)
+on:
+  push:
+    branches: [codex/watad-ai-studio]
+    paths:
+      - 'studio-ios/**'
+      - '.github/workflows/watad-ios-ipa.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  iphone:
+    runs-on: macos-26
+    timeout-minutes: 18
+    env:
+      STUDIO_API_ORIGIN: ${{ vars.WATAD_API_BASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate the Xcode project
+        run: |
+          xcodebuild -version
+          if ! command -v xcodegen >/dev/null; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          fi
+          cd studio-ios
+          xcodegen generate --spec project.yml
+      - name: Build device app, without signing
+        working-directory: studio-ios
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "$STUDIO_API_ORIGIN" && ! "$STUDIO_API_ORIGIN" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$ ]]; then
+            echo "Optional WATAD_API_BASE_URL must be an HTTPS origin, without credentials or paths."
+            exit 1
+          fi
+          xcodebuild -project WatadStudio.xcodeproj -scheme WatadStudio -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/WatadBuild" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \
+            "WATAD_API_BASE_URL=$STUDIO_API_ORIGIN" WATAD_APPLE_AUTH=NO WATAD_SUBSCRIPTIONS=NO build
+      - name: Validate and package an arm64 IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/WatadBuild/Build/Products/Release-iphoneos/WatadStudio.app"
+          test -d "$APP"
+          EXEC=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Info.plist")
+          test -x "$APP/$EXEC"
+          xcrun lipo -verify_arch arm64 "$APP/$EXEC"
+          xcrun vtool -show-build "$APP/$EXEC" | grep -Eiq 'platform[[:space:]]+IOS([[:space:]]|$)'
+          /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist"
+          test ! -e "$APP/embedded.mobileprovision"
+          STAGE="$RUNNER_TEMP/WatadPackage"
+          mkdir -p "$STAGE/Payload"
+          ditto "$APP" "$STAGE/Payload/WatadStudio.app"
+          (cd "$STAGE"; /usr/bin/zip -q -r "$GITHUB_WORKSPACE/WATAD-Studio-Unsigned.ipa" Payload)
+          /usr/bin/unzip -t "$GITHUB_WORKSPACE/WATAD-Studio-Unsigned.ipa" | tail -1
+          shasum -a 256 "$GITHUB_WORKSPACE/WATAD-Studio-Unsigned.ipa"
+      - name: Upload the raw IPA
+        uses: actions/upload-artifact@v7
+        with:
+          path: WATAD-Studio-Unsigned.ipa
+          archive: false
+          retention-days: 7
+          if-no-files-found: error
