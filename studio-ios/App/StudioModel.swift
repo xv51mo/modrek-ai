@@ -162,11 +162,12 @@ final class StudioModel: ObservableObject {
             do {
                 let plan = try await LocalStudioDirector.plan(idea: text, language: locale, previous: previous)
                 try Task.checkCancellation()
-                let file = try await LocalStudioRenderer.render(plan: plan, format: outputFormat) { stage, progress in
+                let result = try await LocalStudioRenderer.renderOutcome(plan: plan, format: outputFormat) { stage, progress in
                     guard self.generation == run else { return }
                     self.currentStage = stage
                     self.localProgress = max(0, min(1, progress / 100))
                 }
+                let file = result.url
                 output = file
                 try Task.checkCancellation()
                 guard self.generation == run else { throw CancellationError() }
@@ -186,6 +187,13 @@ final class StudioModel: ObservableObject {
                 previewUsesDeviceAI = plan.usedDeviceAI
                 previousLocalPlan = plan
                 currentStage = .ready
+                if !result.hasNarration {
+                    messages.append(Message(role: .director, text: language.text(
+                        "جهز الفيديو على جهازك بكلمات على الشاشة وموسيقى. صوت القراءة ما كان متاح لهاللغة، فما ضفت تعليق صوتي.",
+                        "Your on-device video is ready with captions and music. The system voice was unavailable, so there is no narration.")))
+                    stop(run)
+                    return
+                }
                 messages.append(Message(role: .director, text: plan.usedDeviceAI
                     ? language.text("جهز الفيديو على جهازك باستخدام نموذج Apple المحلي وصوت النظام. ما انرسلت الفكرة لأي خادم.",
                                     "Your video was made on this iPhone with Apple's on-device model and the system voice. Nothing was sent to a server.")

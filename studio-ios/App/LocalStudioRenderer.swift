@@ -28,6 +28,14 @@ enum LocalStudioRenderer {
     @MainActor
     static func render(plan: LocalFilmPlan, format: StudioFormat,
                        onStage: @escaping @MainActor (StudioStage, Double) -> Void) async throws -> URL {
+        let outcome = try await renderOutcome(plan: plan, format: format, onStage: onStage)
+        return outcome.url
+    }
+
+    @MainActor
+    static func renderOutcome(plan: LocalFilmPlan, format: StudioFormat,
+                              onStage: @escaping @MainActor (StudioStage, Double) -> Void) async throws
+        -> (url: URL, hasNarration: Bool) {
         try await encode(plan: plan, format: format, fixture: false, onStage: onStage)
     }
 
@@ -37,13 +45,15 @@ enum LocalStudioRenderer {
     @MainActor
     static func renderFixture(plan: LocalFilmPlan, format: StudioFormat,
                               onStage: @escaping @MainActor (StudioStage, Double) -> Void) async throws -> URL {
-        try await encode(plan: plan, format: format, fixture: true, onStage: onStage)
+        let outcome = try await encode(plan: plan, format: format, fixture: true, onStage: onStage)
+        return outcome.url
     }
     #endif
 
     @MainActor
     private static func encode(plan: LocalFilmPlan, format: StudioFormat, fixture: Bool,
-                               onStage: @escaping @MainActor (StudioStage, Double) -> Void) async throws -> URL {
+                               onStage: @escaping @MainActor (StudioStage, Double) -> Void) async throws
+        -> (url: URL, hasNarration: Bool) {
         let ar = plan.language == .ar
         let failure = LocalStudioRenderFailure.encode(plan.language)
         guard !plan.scenes.isEmpty, plan.scenes.count <= 8,
@@ -61,31 +71,52 @@ enum LocalStudioRenderer {
             let style = LocalLook(plan.energy, playback: plan.speed)
             let shapes = plan.scenes.map { LocalVisual(scene: $0, related: plan.title) }
             onStage(.motion, 36)
-            let voice = fixture ? nil : Self.voice(arabic: ar)
-            guard fixture || voice != nil else { throw LocalStudioRenderFailure.noSpeech(plan.language) }
             onStage(.audio, 42)
+            let beds: [LocalAudioTrack]
+            let hasNarration: Bool
+            if fixture {
+                #if DEBUG
+                beds = try makeSoundBeds(root: root, durations: Array(repeating: 0.60, count: plan.scenes.count),
+                                         style: style, failure: failure)
+                hasNarration = false
+                #else
+                throw failure
+                #endif
+            } else {
+                do {
+                    beds = try await makeNarration(for: plan, style: style, root: root, onStage: onStage)
+                    hasNarration = true
+                } catch LocalStudioRenderFailure.noSpeech(_) {
+                    // Do not label a partly voiced result as narrated. Fresh music
+                    // and full captions replace every scene's audio consistently.
+                    try Task.checkCancellation()
+                    let timings = plan.scenes.map { scene in
+                        let wordCount = scene.narration.split(whereSeparator: \.isWhitespace).count
+                        return max(2.0, min(17.0, Double(wordCount) * 0.54 / max(0.8, style.speed) + 0.52))
+                    }
+                    let music = Task.detached(priority: .userInitiated) {
+                        try makeSoundBeds(root: root, durations: timings, style: style, failure: failure)
+                    }
+                    beds = try await withTaskCancellationHandler {
+                        try await music.value
+                    } onCancel: {
+                        music.cancel()
+                    }
+                    hasNarration = false
+                }
+            }
             var segments: [LocalSegment] = []
             var totalFrames = 0
             for (i, scene) in plan.scenes.enumerated() {
                 try Task.checkCancellation()
-                let url = root.appendingPathComponent("scene-\(i).caf")
-                let seconds: Double
-                if let voice {
-                    seconds = try await speak(scene.narration, voice: voice, style: style,
-                                              language: plan.language, url: url)
-                } else {
-                    #if DEBUG
-                    seconds = try makeFixtureAudio(url: url, index: i, failure: failure)
-                    #else
-                    throw LocalStudioRenderFailure.noSpeech(plan.language)
-                    #endif
-                }
+                let audio = beds[i]
+                let seconds = audio.duration
                 // Place audio and each visual cut on the same exact frame clock.
                 let count = max(18, Int(ceil((seconds + style.tail) * 30)))
                 guard count > 0, totalFrames + count <= 3600 else { throw failure }
                 let words = LocalWords(scene.narration, seconds: seconds, rate: style)
                 segments.append(LocalSegment(visual: shapes[i], seconds: seconds, start: totalFrames,
-                                             frames: count, audio: url, captions: words))
+                                             frames: count, audio: audio.url, captions: words))
                 totalFrames += count
                 onStage(.audio, 42 + 18 * Double(i + 1) / Double(shapes.count))
             }
@@ -109,43 +140,109 @@ enum LocalStudioRenderer {
                   !(try await result.loadTracks(withMediaType: .video)).isEmpty,
                   ((try final.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0) > 0 else { throw failure }
             onStage(.ready, 100)
-            return final
+            return (final, hasNarration)
         } catch {
             try? manager.removeItem(at: final)
             throw error
         }
     }
 
-    #if DEBUG
-    private static func makeFixtureAudio(url: URL, index: Int, failure: LocalStudioRenderFailure) throws -> Double {
-        let rate = 24_000.0
-        let count: AVAudioFrameCount = 14_400
-        guard let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count),
-              let channel = buffer.floatChannelData?[0] else { throw failure }
-        buffer.frameLength = count
-        for sample in 0..<Int(count) {
-            let t = Double(sample) / rate
-            let window = min(1, t * 25, (Double(count - 1) - Double(sample)) / rate * 25)
-            channel[sample] = Float(sin(t * 2 * .pi * Double(240 + index * 110)) * window * 0.14)
+    @MainActor
+    private static func makeNarration(for plan: LocalFilmPlan, style: LocalLook, root: URL,
+                                      onStage: @MainActor (StudioStage, Double) -> Void) async throws -> [LocalAudioTrack] {
+        var available = voices(arabic: plan.language == .ar)
+        guard !available.isEmpty else { throw LocalStudioRenderFailure.noSpeech(plan.language) }
+        var clips: [LocalAudioTrack] = []
+        for (i, scene) in plan.scenes.enumerated() {
+            try Task.checkCancellation()
+            let url = root.appendingPathComponent("speech-\(i).caf")
+            var ready: (audio: LocalAudioTrack, voice: AVSpeechSynthesisVoice)?
+            for candidate in available {
+                do {
+                    let seconds = try await speak(scene.narration, voice: candidate, style: style,
+                                                  language: plan.language, url: url)
+                    ready = (LocalAudioTrack(url: url, duration: seconds), candidate)
+                    break
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch LocalStudioRenderFailure.noSpeech(_) {
+                    try? FileManager.default.removeItem(at: url)
+                }
+            }
+            guard let ready else { throw LocalStudioRenderFailure.noSpeech(plan.language) }
+            clips.append(ready.audio)
+            if ready.voice.identifier != available[0].identifier {
+                available = [ready.voice] + available.filter { $0.identifier != ready.voice.identifier }
+            }
+            onStage(.audio, 42 + 12 * Double(i + 1) / Double(plan.scenes.count))
         }
-        let file = try AVAudioFile(forWriting: url, settings: format.settings,
-                                   commonFormat: .pcmFormatFloat32, interleaved: false)
-        try file.write(from: buffer)
-        return Double(count) / rate
+        return clips
     }
-    #endif
+
+    /// Entirely original low-level harmonics, a soft beat, and a short swoosh.
+    /// This contains no speech and is never passed off as text-to-speech.
+    private static func makeSoundBeds(root: URL, durations: [Double], style: LocalLook,
+                                      failure: LocalStudioRenderFailure) throws -> [LocalAudioTrack] {
+        let rate = 24_000.0
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)
+        else { throw failure }
+        return try durations.enumerated().map { i, duration in
+            try Task.checkCancellation()
+            let count = AVAudioFrameCount(ceil(duration * rate))
+            guard let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count),
+                  let dst = pcm.floatChannelData?[0] else { throw failure }
+            pcm.frameLength = count
+            let rootHz = [65.406, 55.0, 49.0, 58.27][i % 4]
+            let major = style.motion == .pulse ? 1.259921 : 1.189207
+            let tempo = 0.62 / max(0.6, style.speed)
+            var rng = UInt32(4_294_181 - i * 113)
+            var lowPass = 0.0
+            for n in 0..<Int(count) {
+                if n.isMultiple(of: 2048) { try Task.checkCancellation() }
+                let t = Double(n) / rate
+                let phase = t.truncatingRemainder(dividingBy: tempo)
+                let angle = t * 2 * Double.pi * rootHz
+                let pad = 0.080 * sin(angle) + 0.043 * sin(angle * major) + 0.031 * sin(angle * 1.5)
+                let pluck = 0.035 * exp(-phase * 10) * sin(angle * 3.001)
+                let kick = 0.058 * exp(-phase * 23) * sin(phase * 2 * Double.pi * (49 + 14 * exp(-phase * 40)))
+                rng = rng &* 1_664_525 &+ 1_013_904_223
+                let noise = Double((rng >> 17) & 32_767) / 16_383.5 - 1
+                lowPass = 0.83 * lowPass + 0.17 * noise
+                let sweep = t < 0.48 ? lowPass * 0.17 * sin(t / 0.48 * Double.pi) : 0
+                let fade = max(0, min(1, t * 30, (duration - t) * 11))
+                let level = style.motion == .pulse ? 0.84 : 0.65
+                dst[n] = Float((pad + pluck + kick + sweep) * fade * level)
+            }
+            let url = root.appendingPathComponent("music-\(i).caf")
+            let file = try AVAudioFile(forWriting: url, settings: format.settings,
+                                       commonFormat: .pcmFormatFloat32, interleaved: false)
+            try file.write(from: pcm)
+            return LocalAudioTrack(url: url, duration: Double(count) / rate)
+        }
+    }
 
     @MainActor
-    private static func voice(arabic: Bool) -> AVSpeechSynthesisVoice? {
+    private static func voices(arabic: Bool) -> [AVSpeechSynthesisVoice] {
         let language = arabic ? "ar" : "en"
         let exact = arabic ? "ar-SA" : "en-US"
-        return AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix(language) }
-            .sorted {
-                if $0.quality.rawValue != $1.quality.rawValue { return $0.quality.rawValue > $1.quality.rawValue }
-                if ($0.language == exact) != ($1.language == exact) { return $0.language == exact }
-                return $0.identifier < $1.identifier
-            }.first ?? AVSpeechSynthesisVoice(language: exact)
+        let matching = AVSpeechSynthesisVoice.speechVoices().filter {
+            $0.language.lowercased().hasPrefix(language)
+        }.sorted {
+            if ($0.language == exact) != ($1.language == exact) { return $0.language == exact }
+            if $0.quality.rawValue != $1.quality.rawValue { return $0.quality.rawValue > $1.quality.rawValue }
+            return $0.identifier < $1.identifier
+        }
+        var result: [AVSpeechSynthesisVoice] = []
+        if let first = matching.first { result.append(first) }
+        if let fallback = AVSpeechSynthesisVoice(language: exact),
+           fallback.language.lowercased().hasPrefix(language),
+           !result.contains(where: { $0.identifier == fallback.identifier }) {
+            result.append(fallback)
+        }
+        if result.count == 1, let another = matching.first(where: { $0.identifier != result[0].identifier }) {
+            result.append(another)
+        }
+        return result
     }
 
     @MainActor
@@ -159,7 +256,7 @@ enum LocalStudioRenderer {
         utterance.volume = 0.92
         let capture = LocalSpeechCapture(url: url, failure: .noSpeech(language))
         let timeout = Task {
-            do { try await Task.sleep(for: .seconds(28)) }
+            do { try await Task.sleep(for: .seconds(12)) }
             catch { return }
             capture.fail(LocalStudioRenderFailure.noSpeech(language))
         }
@@ -189,6 +286,7 @@ private final class LocalSpeechCapture: @unchecked Sendable {
     private var file: AVAudioFile?
     private var sampleRate: Double = 0
     private var frames: AVAudioFramePosition = 0
+    private var peak = 0.0
 
     init(url: URL, failure: LocalStudioRenderFailure) { self.url = url; self.failure = failure }
 
@@ -209,7 +307,7 @@ private final class LocalSpeechCapture: @unchecked Sendable {
         lock.lock()
         if completed != nil { lock.unlock(); return }
         if pcm.frameLength == 0 {
-            if sampleRate > 0, frames > 0 {
+            if sampleRate > 0, frames > 0, peak >= 0.001 {
                 completeLocked(.success(Double(frames) / sampleRate))
             } else { completeLocked(.failure(failure)) }
             return
@@ -223,6 +321,20 @@ private final class LocalSpeechCapture: @unchecked Sendable {
             }
             guard let file else { throw failure }
             try file.write(from: pcm)
+            if peak < 0.001 {
+                let step = Int(pcm.stride)
+                for frame in stride(from: 0, to: Int(pcm.frameLength), by: 3) {
+                    let j = frame * step
+                    if let f = pcm.floatChannelData?[0] {
+                        peak = max(peak, abs(Double(f[j])))
+                    } else if let i = pcm.int16ChannelData?[0] {
+                        peak = max(peak, abs(Double(i[j])) / 32_768)
+                    } else if let i = pcm.int32ChannelData?[0] {
+                        peak = max(peak, abs(Double(i[j])) / 2_147_483_648)
+                    }
+                    if peak >= 0.001 { break }
+                }
+            }
             frames += AVAudioFramePosition(pcm.frameLength)
             lock.unlock()
         } catch {
@@ -246,6 +358,10 @@ private final class LocalSpeechCapture: @unchecked Sendable {
     }
 }
 
+private struct LocalAudioTrack: Sendable {
+    let url: URL
+    let duration: Double
+}
 private struct LocalSize: Sendable {
     let width: Int
     let height: Int
@@ -281,13 +397,22 @@ private struct LocalRGB: Sendable {
     func color(_ alpha: CGFloat = 1) -> CGColor { CGColor(red: r, green: g, blue: b, alpha: alpha) }
 }
 private struct LocalVisual: Sendable {
+    enum Subject: Sendable, Equatable { case abstract, phone, coffee }
     let title: String
     let label: String
     let motif: Int
+    let subject: Subject
     init(scene: LocalFilmScene, related: String) {
         title = scene.title
         label = related
-        let bits = scene.motif.unicodeScalars.reduce(UInt32(2_166_136_261)) { ($0 ^ $1.value) &* 16_777_619 }
+        let seed = scene.motif.lowercased()
+        let context = (seed + " " + related).lowercased()
+        if seed == "phone" || ["سامسونج", "سامسونغ", "موبايل", "آيفون", "samsung", "galaxy", "iphone"].contains(where: context.contains) {
+            subject = .phone
+        } else if seed == "coffee" || ["قهوة", "قهوه", "coffee", "café"].contains(where: context.contains) {
+            subject = .coffee
+        } else { subject = .abstract }
+        let bits = seed.unicodeScalars.reduce(UInt32(2_166_136_261)) { ($0 ^ $1.value) &* 16_777_619 }
         motif = Int(bits % 4)
     }
 }
@@ -503,7 +628,7 @@ private struct LocalPainter {
         let pan: CGFloat = look.motion == .sweep ? (1 - entering) * (index.isMultiple(of: 2) ? -44 : 44) : 0
         ctx.translateBy(x: pan, y: (1 - entering) * (look.motion == .lift ? -24 : 0))
         plate(ctx, art: artRect, time: overall, shift: tilt, motif: segment.visual.motif,
-              beat: pulse, entrance: entering, sceneIndex: index)
+              subject: segment.visual.subject, beat: pulse, entrance: entering, sceneIndex: index)
         if look.motion == .pulse && t < 0.15 && index > 0 {
             let stripe = artRect.insetBy(dx: 22, dy: 22)
             ctx.setFillColor(look.tint.color(CGFloat(max(0, (0.13 - t) * 1.35))))
@@ -606,7 +731,7 @@ private struct LocalPainter {
     }
 
     private func plate(_ ctx: CGContext, art: CGRect, time: Double, shift: CGFloat, motif: Int,
-                       beat: CGFloat, entrance: CGFloat, sceneIndex: Int) {
+                       subject: LocalVisual.Subject, beat: CGFloat, entrance: CGFloat, sceneIndex: Int) {
         ctx.saveGState()
         let scale: CGFloat = look.motion == .pulse ? 0.95 + entrance * 0.05 + beat * 0.021 : 0.97 + entrance * 0.03
         ctx.translateBy(x: art.midX + shift * 6, y: art.midY)
@@ -624,6 +749,8 @@ private struct LocalPainter {
             let r = radius * CGFloat(0.45 + Double(i) * 0.15)
             ctx.strokeEllipse(in: CGRect(x: -r, y: -r, width: r * 2, height: r * 2))
         }
+        ctx.saveGState()
+        if subject != .abstract { ctx.setAlpha(0.32) }
         switch motif {
         case 0:
             for row in 0..<5 {
@@ -672,13 +799,114 @@ private struct LocalPainter {
                 ctx.restoreGState()
             }
         }
+        ctx.restoreGState()
+        switch subject {
+        case .abstract: break
+        case .phone:
+            phone(ctx, radius: radius, dynamics: dynamics, scene: sceneIndex, entrance: entrance)
+        case .coffee:
+            cup(ctx, radius: radius, dynamics: dynamics, entrance: entrance)
+        }
         ctx.setFillColor(look.tint.color(0.92))
         for i in 0..<8 {
-            let phase = dynamics * 0.79 + Double(i) * (.pi * 2 / 8)
+            let phase = dynamics * 0.79 + Double(i) * (Double.pi * 2 / 8)
             let r = radius * CGFloat(0.92 + 0.15 * sin(dynamics * 0.88 + Double(i)))
             let d = CGFloat(4 + i % 4 * 2)
             ctx.fillEllipse(in: CGRect(x: CGFloat(cos(phase)) * r, y: CGFloat(sin(phase)) * r,
                                         width: d, height: d))
+        }
+        ctx.restoreGState()
+    }
+
+    private func phone(_ ctx: CGContext, radius r: CGFloat, dynamics: Double, scene: Int, entrance: CGFloat) {
+        ctx.saveGState()
+        let sway = CGFloat(sin(dynamics * 1.41))
+        let scale: CGFloat = scene.isMultiple(of: 3) ? 0.91 : scene % 3 == 1 ? 1.14 : 1.02
+        let zoom = scale * (0.92 + 0.08 * entrance)
+        ctx.scaleBy(x: zoom, y: zoom)
+        ctx.rotate(by: CGFloat(scene.isMultiple(of: 2) ? -0.22 : 0.14) + sway * 0.11)
+        let body = CGRect(x: -r * 0.50, y: -r * 0.86, width: r, height: r * 1.72)
+        let corner = r * 0.13
+
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: sway * 4, height: -8), blur: 30, color: look.tint.color(0.73))
+        card(ctx, body.offsetBy(dx: -r * 0.055, dy: -r * 0.055), radius: corner,
+             fill: Self.dark.color(), stroke: look.tint.color(0.61))
+        ctx.restoreGState()
+        card(ctx, body, radius: corner, fill: LocalRGB(0.089, 0.13, 0.19).color(), stroke: look.tint.color(0.94))
+
+        let face = body.insetBy(dx: 4, dy: 4)
+        ctx.saveGState()
+        ctx.addPath(CGPath(roundedRect: face, cornerWidth: corner - 3, cornerHeight: corner - 3, transform: nil))
+        ctx.clip()
+        if let metallic = CGGradient(colorsSpace: Self.space,
+                                     colors: [Self.dark.color(), look.tint.color(0.36), Self.dark.color(0.67)] as CFArray,
+                                     locations: [0, 0.55, 1]) {
+            ctx.drawLinearGradient(metallic, start: CGPoint(x: body.minX + sway * r * 0.36, y: body.minY),
+                                   end: CGPoint(x: body.maxX, y: body.maxY), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        }
+        let rail = body.minX + body.width * 0.29
+        for lens in 0..<3 {
+            let y = body.maxY - r * (0.30 + CGFloat(lens) * 0.29)
+            let ring = CGRect(x: rail - r * 0.118, y: y - r * 0.118, width: r * 0.236, height: r * 0.236)
+            ctx.setFillColor(Self.dark.color(0.96)); ctx.fillEllipse(in: ring)
+            ctx.setStrokeColor(Self.white.color(0.60)); ctx.setLineWidth(max(1.7, r * 0.017)); ctx.strokeEllipse(in: ring)
+            let glass = ring.insetBy(dx: r * 0.042, dy: r * 0.042)
+            ctx.setFillColor(LocalRGB(0.11, 0.20, 0.42).color()); ctx.fillEllipse(in: glass)
+            ctx.setFillColor(look.tint.color(0.79))
+            ctx.fillEllipse(in: CGRect(x: rail - r * 0.02 + sway * r * 0.026, y: y + r * 0.023,
+                                       width: r * 0.046, height: r * 0.046))
+        }
+        ctx.setFillColor(Self.white.color(0.86))
+        ctx.fillEllipse(in: CGRect(x: rail + r * 0.205, y: body.maxY - r * 0.36, width: r * 0.07, height: r * 0.07))
+        ctx.restoreGState()
+
+        let button = CGRect(x: body.maxX - 1, y: body.midY + r * 0.38, width: r * 0.031, height: r * 0.24)
+        card(ctx, button, radius: r * 0.013, fill: Self.white.color(0.79), stroke: nil)
+        ctx.restoreGState()
+    }
+
+    private func cup(_ ctx: CGContext, radius r: CGFloat, dynamics: Double, entrance: CGFloat) {
+        ctx.saveGState()
+        ctx.translateBy(x: 0, y: CGFloat(sin(dynamics * 1.15)) * r * 0.04 - r * 0.06)
+        ctx.scaleBy(x: 0.88 + entrance * 0.12, y: 0.88 + entrance * 0.12)
+        let warm = LocalRGB(1.0, 0.69, 0.41)
+        let saucer = CGRect(x: -r * 0.79, y: -r * 0.56, width: r * 1.57, height: r * 0.28)
+        ctx.setFillColor(Self.dark.color(0.93)); ctx.fillEllipse(in: saucer)
+        ctx.setStrokeColor(warm.color(0.73)); ctx.setLineWidth(3); ctx.strokeEllipse(in: saucer)
+        let handle = CGRect(x: r * 0.31, y: -r * 0.22, width: r * 0.43, height: r * 0.50)
+        ctx.setStrokeColor(warm.color(0.61)); ctx.setLineWidth(max(4, r * 0.072)); ctx.strokeEllipse(in: handle)
+        let body = CGMutablePath()
+        body.move(to: CGPoint(x: -r * 0.53, y: r * 0.30))
+        body.addQuadCurve(to: CGPoint(x: -r * 0.39, y: -r * 0.35), control: CGPoint(x: -r * 0.49, y: -r * 0.24))
+        body.addQuadCurve(to: CGPoint(x: r * 0.39, y: -r * 0.35), control: CGPoint(x: 0, y: -r * 0.62))
+        body.addQuadCurve(to: CGPoint(x: r * 0.53, y: r * 0.30), control: CGPoint(x: r * 0.49, y: -r * 0.23))
+        body.closeSubpath()
+        ctx.saveGState()
+        ctx.addPath(body); ctx.clip()
+        ctx.setFillColor(LocalRGB(0.29, 0.15, 0.11).color()); ctx.fill(body.boundingBox)
+        if let ceramic = CGGradient(colorsSpace: Self.space, colors: [warm.color(0.93), warm.color(0.02)] as CFArray,
+                                    locations: [0, 1]) {
+            ctx.drawLinearGradient(ceramic, start: CGPoint(x: -r * 0.73, y: r * 0.55),
+                                   end: CGPoint(x: r * 0.58, y: -r * 0.46), options: [.drawsAfterEndLocation])
+        }
+        ctx.restoreGState()
+        ctx.addPath(body); ctx.setStrokeColor(warm.color(0.78)); ctx.setLineWidth(3); ctx.strokePath()
+        let rim = CGRect(x: -r * 0.53, y: r * 0.18, width: r * 1.06, height: r * 0.24)
+        ctx.setFillColor(warm.color()); ctx.fillEllipse(in: rim)
+        ctx.setFillColor(LocalRGB(0.28, 0.12, 0.065).color())
+        ctx.fillEllipse(in: rim.insetBy(dx: r * 0.033, dy: r * 0.038))
+        for w in 0..<3 {
+            let x = CGFloat(w - 1) * r * 0.23
+            ctx.setStrokeColor(Self.white.color(CGFloat(0.36 - Double(w) * 0.05)))
+            ctx.setLineWidth(r * 0.022)
+            ctx.move(to: CGPoint(x: x, y: r * 0.47))
+            for j in 1...20 {
+                let t = Double(j) / 20
+                let curve = CGFloat(sin(t * 4.5 - dynamics * 1.37 + Double(w)))
+                ctx.addLine(to: CGPoint(x: x + curve * r * 0.10, y: r * CGFloat(0.47 + t * 0.43)))
+            }
+            ctx.strokePath()
         }
         ctx.restoreGState()
     }

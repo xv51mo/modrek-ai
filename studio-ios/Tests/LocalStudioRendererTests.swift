@@ -1,4 +1,4 @@
-#if DEBUG
+#if DEBUG && canImport(UIKit) && canImport(AVFoundation)
 import AVFoundation
 import XCTest
 @testable import WatadStudio

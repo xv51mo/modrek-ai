@@ -6,7 +6,7 @@
 
 - Sign with your own provisioning setup before installing. Then type an idea; no server setting is required for on-device export.
 - Apple Foundation Models is used only on supported devices and supported languages when available. Other devices or locales use editable-by-chat local templates; it is not a cloud LLM.
-- System voices are not a guaranteed Iraqi voice. If the system does not provide a voice, the app reports what happened instead of calling it Fenrir. Arabic and English video captions are composed as full shaped text runs.
+- System voices are not a guaranteed Iraqi voice. If the system voice is unavailable, the app still renders MP4 with original music and timed captions, and labels the absence of spoken narration. Arabic and English video captions are composed as full shaped text runs.
 - In Debug, remove the default URL with the build setting WATAD_API_BASE_URL="" to test the offline flow. No account or purchase is required.
 - Setting a trusted remote endpoint is optional. Private cloud operators can sign in natively once the server's native code exchange route is deployed; the code is passed over HTTPS and is not stored in the app.
 
