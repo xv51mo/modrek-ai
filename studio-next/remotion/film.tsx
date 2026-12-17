@@ -5,6 +5,7 @@ import {AbsoluteFill, Audio, Easing, interpolate, useCurrentFrame, useVideoConfi
 import {FPS, type MotionScene, type Transition, type CompositionProps} from '../lib/agents/scene-schema';
 import {assembleArtwork, type Artwork} from '../lib/agents/assets';
 import {motionIn} from '../lib/agents/effectcraft-motion';
+import {GeneratedScene} from './generated-scene';
 const W='WATAD / STUDIO';
 const font='"Cairo","IBM Plex Sans Arabic","Noto Sans Arabic","DejaVu Sans",Arial,sans-serif';
 const mono='"DejaVu Sans Mono",monospace';
@@ -142,6 +143,7 @@ export function StudioFilm(p:CompositionProps) {
     Promise.all([document.fonts.load('700 54px Cairo','العراق Studio'),document.fonts.load('800 80px Cairo','العراق Studio'),document.fonts.ready]).then(()=>continueRender(h),e=>cancelRender(e));
   },[delayRender,continueRender,cancelRender]);
   while(index<p.scenes.length-1&&left>=p.scenes[index].frames){left-=p.scenes[index].frames;index++;}
-  const art=assembleArtwork(p);
-  return <><SceneView scene={p.scenes[index]} art={art[index]} t={left} p={p}/>{p.audioUrl&&<Audio src={p.audioUrl}/>}</>;
+  const generated=p.sceneArt?.[index];
+  const art=generated?null:assembleArtwork(p)[index];
+  return <>{generated?<GeneratedScene design={generated} scene={p.scenes[index]} t={left} props={p} index={index}/>:art&&<SceneView scene={p.scenes[index]} art={art} t={left} p={p}/>} {p.audioUrl&&<Audio src={p.audioUrl}/>}</>;
 }

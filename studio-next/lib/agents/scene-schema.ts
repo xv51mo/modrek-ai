@@ -1,3 +1,4 @@
+import type {SceneArt} from './generated-art';
 export type Format = 'vertical' | 'landscape';
 export type Locale = 'ar' | 'en';
 export type Energy = 'high-energy' | 'cinematic' | 'clean';
@@ -9,7 +10,7 @@ export type FrameWord = {text:string; start:number; end:number; hit:boolean};
 export type Caption = {start:number; end:number; words:FrameWord[]};
 export type Transition = 'whip' | 'zoom' | 'glitch' | 'flash' | 'wipe' | 'shake' | 'push';
 export type MotionScene = Scene & {frames:number; transition:Transition; captions:Caption[]};
-export type CompositionProps = { title:string; locale:Locale; energy:Energy; palette:[string,string,string]; scenes:MotionScene[]; duration:number; audioUrl?:string; demo:boolean };
+export type CompositionProps = { title:string; locale:Locale; energy:Energy; palette:[string,string,string]; scenes:MotionScene[]; duration:number; audioUrl?:string; demo:boolean; sceneArt?:SceneArt[] };
 export const FPS = 30;
 export const SIZE: Record<Format, {width: number; height: number}> = {vertical: {width:1080,height:1920}, landscape: {width:1920,height:1080}};
 export const MOTIFS: Motif[] = ['signal','orbit','spark','steps','pulse','grid','coffee','paper','moon','constellation'];

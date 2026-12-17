@@ -6,11 +6,12 @@ import {makeAudio,masterMix,soundMix} from './agents/audio';
 import {makeMotion} from './agents/motion';
 import {renderVideo} from './agents/render';
 import {studioMode,type StudioMode} from './agents/provider';
-import type {CompositionProps,Format,Locale,Plan} from './agents/scene-schema';
+import {SIZE,FPS,type CompositionProps,type Format,type Locale,type Plan} from './agents/scene-schema';
+import {professionalLocales,neuralProof,type NarrationProof,type CreativeProof} from './agents/professional';
 export type Stage='queued'|'script'|'scenes'|'motion'|'audio'|'captions'|'render'|'ready'|'failed';
 export type JobStatus='queued'|'running'|'ready'|'failed';
-export type Job={id:string;status:JobStatus;stage:Stage;progress:number;format:Format;idea:string;mode:StudioMode;videoUrl?:string;previewUrl?:string;error?:string;demoNarration?:boolean};
-type Stored = Job & {owner:string;locale:Locale;parentId?:string;workerId:string;createdMs:number;};
+export type Job={id:string;status:JobStatus;stage:Stage;progress:number;format:Format;idea:string;mode:StudioMode;videoUrl?:string;previewUrl?:string;error?:string;demoNarration?:boolean;narration?:NarrationProof;creative?:CreativeProof};
+type Stored = Job & {owner:string;locale:Locale;parentId?:string;workerId:string;createdMs:number;requireNeuralNarration?:boolean;};
 class JobError extends Error {readonly status:number; constructor(message:string,status:number){super(message);this.status=status;}}
 export {JobError};
 export const WATAD_JOB_ROOT=resolve(process.env.WATAD_JOB_ROOT||'.watad-jobs');
@@ -31,7 +32,7 @@ export async function loadPreview(id:string,owner:string){
 type WorkerState={id:string;running: boolean; queue:Stored[]; active:Set<string>; deleting:Set<string>; reserved:number};
 const ctx=globalThis as typeof globalThis & { _watadStudioWorker?: WorkerState };
 const state=ctx._watadStudioWorker??= {id:randomUUID(),running:false,queue:[],active:new Set(),deleting:new Set(),reserved:0};
-const publicJob=(j:Stored):Job=>({id:j.id,status:j.status,stage:j.stage,progress:j.progress,format:j.format,idea:j.idea,mode:j.mode,videoUrl:j.videoUrl,previewUrl:j.previewUrl,error:j.error,demoNarration:j.demoNarration});
+const publicJob=(j:Stored):Job=>({id:j.id,status:j.status,stage:j.stage,progress:j.progress,format:j.format,idea:j.idea,mode:j.mode,videoUrl:j.videoUrl,previewUrl:j.previewUrl,error:j.error,demoNarration:j.demoNarration,narration:j.narration,creative:j.creative});
 async function record(j:Stored,patch:Partial<Job>={}){
   Object.assign(j,patch);
   const tmp=join(jobDir(j.id),`job-${randomUUID()}.json`);
@@ -62,11 +63,12 @@ export async function readJob(id:string,rawOwner:string):Promise<Job|null>{
 }
 export async function createJob(body:unknown,rawOwner:string):Promise<Job>{
   if(!body||typeof body!=='object')throw new JobError('Invalid request.',400);
-  const {idea,format,parentId,locale,providerConsent}=body as Record<string,unknown>;
+  const {idea,format,parentId,locale,providerConsent,requireNeuralNarration}=body as Record<string,unknown>;
   if(typeof idea!=='string'||!idea.trim()||Array.from(idea).length>240||/[\u0000-\u0008\u000b-\u001f\u007f]/u.test(idea))throw new JobError('Write an idea of 1–240 characters.',400);
   if(format!==undefined&&format!=='vertical'&&format!=='landscape')throw new JobError('Invalid format.',400);
   if(locale!==undefined&&locale!=='ar'&&locale!=='en')throw new JobError('Invalid language.',400);
   if(parentId!==undefined&&(typeof parentId!=='string'||!validJob(parentId)))throw new JobError('Invalid previous job.',400);
+  if(requireNeuralNarration!==undefined&&typeof requireNeuralNarration!=='boolean')throw new JobError('Invalid production profile.',400);
   if(studioMode()==='live'&&providerConsent!==true)throw new JobError('Consent is required before sending this idea and narration to Google.',422);
   const owner=ownerKey(rawOwner);
   if(state.deleting.has(owner))throw new JobError('Account removal is in progress.',409);
@@ -78,7 +80,10 @@ export async function createJob(body:unknown,rawOwner:string):Promise<Job>{
   try {
     const parent=typeof parentId==='string'?await load(parentId):null;
     if(parentId&&(!validOwner(parent,owner)||parent.status!=='ready'))throw new JobError('Previous job is unavailable.',404);
-    j={owner,workerId:state.id,id:randomUUID(),status:'queued',stage:'queued',progress:0,format:(requestedFormat(idea)||format||parent?.format||'vertical') as Format,idea:idea.trim(),mode:studioMode(),locale:parent?.locale??localeFor(idea,(locale??'en') as Locale),parentId:parent?.id,createdMs:Date.now()};
+    const candidateMode=studioMode();
+    const language=parent?.locale??localeFor(idea,(locale??'en') as Locale);
+    if(requireNeuralNarration&&!professionalLocales(candidateMode).includes(language))throw new JobError(language==='ar'?'ما متوفر حالياً محرك إخراج احترافي وصوت مؤهل على خادم الاستوديو.':'Professional generation and verified neural narration are not configured.',422);
+    j={owner,workerId:state.id,id:randomUUID(),status:'queued',stage:'queued',progress:0,format:(requestedFormat(idea)||format||parent?.format||'vertical') as Format,idea:idea.trim(),mode:candidateMode,locale:language,parentId:parent?.id,requireNeuralNarration:requireNeuralNarration===true,createdMs:Date.now()};
     await mkdir(WATAD_JOB_ROOT,{recursive:true,mode:0o700});
     await mkdir(jobDir(j.id),{mode:0o700});
     await record(j);
@@ -100,7 +105,7 @@ async function processQueue(){
       try{await execute(j);}catch(e){
         // Store only operational errors we raised. Avoid leaking provider content or machine paths.
         const msg=e instanceof Error? e.message:'';
-        const safe=/^(?:Google (?:Director|Fenrir)|The director|This topic|خدمة Google|هالموضوع|تعذّر الاتصال|المخرج|Google returned|Google is not configured|The narration audio|Local Director|Local speech|المخرج المحلي|الصوت المحلي)/u.test(msg);
+        const safe=/^(?:Google (?:Director|Fenrir)|The director|This topic|خدمة Google|هالموضوع|تعذّر الاتصال|المخرج|Google returned|Google is not configured|The narration audio|Local Director|Local speech|المخرج المحلي|الصوت المحلي|المصمم|The designer|فحص التصدير|Export verification)/u.test(msg);
         await record(j,{status:'failed',stage:'failed',error:safe?msg.slice(0,190):j.locale==='ar'?'ما اكتمل الرندر. ما صدر فيديو لهالمهمة.':'Rendering did not finish. No video was released.'}).catch(()=>{});
         // Provider/body or script text must never be dumped. Log only error class and stage.
         console.error('WATAD job failed',j.id,e instanceof Error?e.name:'Error',/^(?:Configured Chromium|Failed to launch the browser)/.test(msg) ? 'Check WATAD_CHROMIUM_PATH and installed Chromium runtime libraries.' : j.stage);
@@ -118,8 +123,19 @@ async function execute(j:Stored){
   const plan=await makePlan(j.idea,j.locale,j.mode,previousPlan);
   await writeFile(join(folder,'plan.json'),JSON.stringify(plan),{mode:0o600});
   await record(j,{stage:'scenes',progress:23});
+  const production=j.requireNeuralNarration===true;
+  if(production&&!professionalLocales(j.mode).includes(j.locale))throw Error('الصوت المحلي: إعداد الإنتاج الاحترافي غير متاح.');
   const {assembleArtwork}=await import('./agents/assets');
-  const artwork=assembleArtwork(plan);
+  type Art=import('./agents/generated-art').SceneArt[];
+  let sceneArt:Art|undefined;
+  if(production&&j.mode!=='demo'){
+    const reuse=previous&&prior?.creative?.kind==='ai'&&prior.creative.visuals==='generated'&&previousPlan&&JSON.stringify(previousPlan.scenes)===JSON.stringify(plan.scenes);
+    if(reuse){
+      try {const {checkedSceneArt}=await import('./agents/generated-art');sceneArt=checkedSceneArt({scenes:(JSON.parse(await readFile(join(previous,'preview.json'),'utf8')) as CompositionProps).sceneArt},plan.scenes.length);}catch{sceneArt=undefined;}
+    }
+    if(!sceneArt)sceneArt=await (await import('./agents/art-agent')).designScenes(j.idea,plan,j.mode);
+  }
+  const artwork=sceneArt??assembleArtwork(plan);
   await writeFile(join(folder,'artwork.json'),JSON.stringify(artwork),{mode:0o600});
   await record(j,{stage:'motion',progress:36});
   // Compose layered vector assets and estimate pacing before narration; real frame durations
@@ -127,7 +143,8 @@ async function execute(j:Stored){
   const specs=plan.scenes.map(s=>({role:s.role,motif:s.motif,keywords:s.keywords,energy:plan.energy}));
   await writeFile(join(folder,'motion-spec.json'),JSON.stringify(specs),{mode:0o600});
   await record(j,{stage:'audio',progress:42});
-  const voice=await makeAudio(plan,j.mode,folder,previous);
+  const voice=await makeAudio(plan,j.mode,folder,previous,undefined,production);
+  if(production&&(!sceneArt||!voice.every(s=>s.voiced)))throw Error('الصوت المحلي: ما اكتمل إنتاج مشاهد بصوت صالح.');
   await record(j,{stage:'captions',progress:63,...(j.mode==='demo'?{demoNarration:voice.every(s=>s.voiced)}:{})});
   const timeline=makeMotion(plan,voice);
   const audio=previewAudioPath(j.id);
@@ -136,7 +153,7 @@ async function execute(j:Stored){
   try{await masterMix(rawAudio,audio,voice.reduce((n,s)=>n+s.samples.length,0),voice.some(s=>s.voiced));}
   finally{await rm(rawAudio,{force:true});}
   await writeFile(join(folder,'timing.json'),JSON.stringify({fps:30,scenes:timeline.scenes.map(({frames,captions})=>({frames,captions}))}),{mode:0o600});
-  const props:CompositionProps={title:plan.title,locale:plan.locale,energy:plan.energy,palette:plan.palette,scenes:timeline.scenes,duration:timeline.duration,demo:j.mode==='demo'};
+  const props:CompositionProps={title:plan.title,locale:plan.locale,energy:plan.energy,palette:plan.palette,scenes:timeline.scenes,duration:timeline.duration,demo:j.mode==='demo',sceneArt};
   await writeFile(join(folder,'preview.json'),JSON.stringify(props),{mode:0o600});
   await record(j,{stage:'render',progress:70,previewUrl:`/api/jobs/${j.id}/preview`});
   let previousProgress=70;
@@ -150,7 +167,14 @@ async function execute(j:Stored){
       }
     });
   } finally{await pending;}
-  await record(j,{status:'ready',stage:'ready',progress:100,videoUrl:`/api/jobs/${j.id}/video`});
+  if(production){
+    const {auditRelease}=await import('./agents/release-qa');
+    const qa=await auditRelease(videoPath(j.id),{...SIZE[j.format],frames:props.duration,fps:FPS});
+    await writeFile(join(folder,'release-qa.json'),JSON.stringify(qa),{mode:0o600});
+    if(!qa.pass){await rm(videoPath(j.id),{force:true});throw Error(j.locale==='ar'?'فحص التصدير كشف مشكلة بالصوت أو الصورة. ما صدر الفيديو.':'Export verification rejected the media. No video was released.');}
+  }
+  const proof=production&&j.mode!=='demo'?{narration:neuralProof(j.mode,j.locale),creative:{kind:'ai',visuals:'generated'} as CreativeProof}:{};
+  await record(j,{status:'ready',stage:'ready',progress:100,...proof,videoUrl:`/api/jobs/${j.id}/video`});
 }
 export async function deleteOwnerJobs(rawOwner:string,beforeDelete?:()=>Promise<void>,afterDelete?:()=>Promise<void>){
   const owner=ownerKey(rawOwner);

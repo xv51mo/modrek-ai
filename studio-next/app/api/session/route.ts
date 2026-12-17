@@ -1,6 +1,7 @@
+import {professionalLocales} from '@/lib/agents/professional';
 import {authRequired,boundedJson,issue,json,matches,mode,operatorVersion,verifiedOwner} from '@/lib/auth';
 export const runtime='nodejs';
-export async function GET(req:Request){return json({mode:mode(),authRequired:authRequired(),authenticated:!!await verifiedOwner(req)});}
+export async function GET(req:Request){return json({mode:mode(),authRequired:authRequired(),authenticated:!!await verifiedOwner(req),professionalNarrationLocales:professionalLocales(mode())});}
 let failed=0, windowStart=0;
 export async function POST(req:Request){
  const now=Date.now();

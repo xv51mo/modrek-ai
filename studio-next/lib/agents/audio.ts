@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { FPS, type Plan } from './scene-schema';
 import { interaction,type StudioMode } from './provider';
+import {voxSpeech,checkVoxWav,VOX_PROFILE} from './vox-provider';
 const exec=promisify(execFile);
 const SR=24000;
 export const SAMPLES_PER_FRAME=SR/FPS;
@@ -79,23 +80,32 @@ function frameSegment(raw:Int16Array|undefined, duration:number): VoiceSegment {
   if(trimmed) samples.set(trimmed,Math.floor(.12*SR));
   return {samples,frames,voiced:!!trimmed};
 }
-export async function makeAudio(plan:Plan,mode:StudioMode, folder:string, previousFolder?:string, progress?:(i:number)=>void){
+export async function makeAudio(plan:Plan,mode:StudioMode, folder:string, previousFolder?:string, progress?:(i:number)=>void,professional=false){
   const directory=join(folder,'voice');await mkdir(directory,{recursive:true,mode:0o700});
   const segments:VoiceSegment[]=[];
+  const localPro=mode==='local'&&professional;
+  if(mode==='demo'&&professional)throw new Error('The narration audio is not a professional source.');
   for(const [index,scene] of plan.scenes.entries()){
-    const key=createHash('sha256').update(JSON.stringify([mode, process.env.WATAD_GEMINI_TTS_MODEL||BASE_MODEL,VOICE,plan.locale,scene.narration])).digest('hex');
+    const key=createHash('sha256').update(JSON.stringify([mode, localPro?VOX_PROFILE:(process.env.WATAD_GEMINI_TTS_MODEL||BASE_MODEL),localPro?'voxcpm2':VOICE,plan.locale,scene.narration])).digest('hex');
     const file=join(directory,`${key}.wav`);
     let exists=false;
     if(previousFolder) {
       try {
         const previous=join(previousFolder,'voice',`${key}.wav`);
         if(mode==='live') checkedProviderWav(await readFile(previous));
+        if(localPro) checkVoxWav(await readFile(previous));
         await copyFile(previous,file); exists=true;
       } catch { exists=false; }
     }
     if(!exists) {
       if(mode==='live'){await liveTts(scene.narration,file,plan.locale);exists=true;}
-      else {
+      else if(localPro){
+        try{
+          const wav=await voxSpeech(scene.narration,plan.locale);
+          const draft=file+'.tmp';await writeFile(draft,wav,{mode:0o600});await rename(draft,file);
+          exists=true;
+        }catch{throw new Error(plan.locale==='ar'?'الصوت المحلي: ما اكتمل التعليق العصبي. ما استبدلناه بصوت النظام.':'Local speech synthesis failed; no system voice was substituted.');}
+      }else {
         exists=await espeakTts(scene.narration,file,plan.locale);
         if(mode==='local'&&!exists)throw new Error(plan.locale==='ar'?'الصوت المحلي يحتاج eSpeak-ng وإعداد دعم اللغة على الخادم.':'Local speech requires a working eSpeak-ng installation and language support.');
       }
