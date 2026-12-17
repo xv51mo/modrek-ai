@@ -186,15 +186,18 @@ enum LocalStudioRenderer {
         let rate = 24_000.0
         guard let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)
         else { throw failure }
-        return try durations.enumerated().map { i, duration in
+        var tracks = [LocalAudioTrack]()
+        let notes: [Double] = [65.406, 55.0, 49.0, 58.27]
+        let major: Double = style.motion == .pulse ? 1.259921 : 1.189207
+        let tempo: Double = 0.62 / max(0.6, style.speed)
+        let level: Double = style.motion == .pulse ? 0.84 : 0.65
+        for (i, duration) in durations.enumerated() {
             try Task.checkCancellation()
             let count = AVAudioFrameCount(ceil(duration * rate))
             guard let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count),
                   let dst = pcm.floatChannelData?[0] else { throw failure }
             pcm.frameLength = count
-            let rootHz = [65.406, 55.0, 49.0, 58.27][i % 4]
-            let major = style.motion == .pulse ? 1.259921 : 1.189207
-            let tempo = 0.62 / max(0.6, style.speed)
+            let rootHz: Double = notes[i % notes.count]
             var rng = UInt32(4_294_181 - i * 113)
             var lowPass = 0.0
             for n in 0..<Int(count) {
@@ -202,23 +205,31 @@ enum LocalStudioRenderer {
                 let t = Double(n) / rate
                 let phase = t.truncatingRemainder(dividingBy: tempo)
                 let angle = t * 2 * Double.pi * rootHz
-                let pad = 0.080 * sin(angle) + 0.043 * sin(angle * major) + 0.031 * sin(angle * 1.5)
+                let fundamental: Double = 0.080 * sin(angle)
+                let middle: Double = 0.043 * sin(angle * major)
+                let upper: Double = 0.031 * sin(angle * 1.5)
+                let pad = fundamental + middle + upper
                 let pluck = 0.035 * exp(-phase * 10) * sin(angle * 3.001)
-                let kick = 0.058 * exp(-phase * 23) * sin(phase * 2 * Double.pi * (49 + 14 * exp(-phase * 40)))
+                let pitchBend: Double = 14.0 * exp(-phase * 40.0)
+                let kickAngle: Double = phase * (2.0 * Double.pi) * (49.0 + pitchBend)
+                let kickEnvelope: Double = 0.058 * exp(-phase * 23.0)
+                let kick: Double = kickEnvelope * sin(kickAngle)
                 rng = rng &* 1_664_525 &+ 1_013_904_223
                 let noise = Double((rng >> 17) & 32_767) / 16_383.5 - 1
                 lowPass = 0.83 * lowPass + 0.17 * noise
                 let sweep = t < 0.48 ? lowPass * 0.17 * sin(t / 0.48 * Double.pi) : 0
-                let fade = max(0, min(1, t * 30, (duration - t) * 11))
-                let level = style.motion == .pulse ? 0.84 : 0.65
-                dst[n] = Float((pad + pluck + kick + sweep) * fade * level)
+                let fadeIn: Double = min(1.0, t * 30.0)
+                let fadeOut: Double = max(0.0, min(1.0, (duration - t) * 11.0))
+                let total: Double = (pad + pluck) + (kick + sweep)
+                dst[n] = Float(total * fadeIn * fadeOut * level)
             }
             let url = root.appendingPathComponent("music-\(i).caf")
             let file = try AVAudioFile(forWriting: url, settings: format.settings,
                                        commonFormat: .pcmFormatFloat32, interleaved: false)
             try file.write(from: pcm)
-            return LocalAudioTrack(url: url, duration: Double(count) / rate)
+            tracks.append(LocalAudioTrack(url: url, duration: Double(count) / rate))
         }
+        return tracks
     }
 
     @MainActor
