@@ -55,13 +55,51 @@ jobs:
           STAGE="$RUNNER_TEMP/WatadPackage"
           mkdir -p "$STAGE/Payload"
           ditto "$APP" "$STAGE/Payload/WatadStudio.app"
-          (cd "$STAGE"; /usr/bin/zip -q -r "$GITHUB_WORKSPACE/WATAD-Studio-Unsigned.ipa" Payload)
-          /usr/bin/unzip -t "$GITHUB_WORKSPACE/WATAD-Studio-Unsigned.ipa" | tail -1
-          shasum -a 256 "$GITHUB_WORKSPACE/WATAD-Studio-Unsigned.ipa"
+          (cd "$STAGE"; /usr/bin/zip -q -r "$GITHUB_WORKSPACE/WATAD-Studio-Offline-Unsigned.ipa" Payload)
+          /usr/bin/unzip -t "$GITHUB_WORKSPACE/WATAD-Studio-Offline-Unsigned.ipa" | tail -1
+          shasum -a 256 "$GITHUB_WORKSPACE/WATAD-Studio-Offline-Unsigned.ipa"
       - name: Upload the raw IPA
         uses: actions/upload-artifact@v7
         with:
-          path: WATAD-Studio-Unsigned.ipa
+          path: WATAD-Studio-Offline-Unsigned.ipa
           archive: false
           retention-days: 7
           if-no-files-found: error
+  offline-simulator:
+    runs-on: macos-26
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select available iPhone Simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v xcodegen >/dev/null; then HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen; fi
+          cd studio-ios
+          xcodegen generate --spec project.yml
+          SIM="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next((x["udid"] for k,vs in sorted(d.items(),reverse=True) if ".iOS-" in k for x in vs if x.get("isAvailable") and x["name"].startswith("iPhone")), ""))')"
+          test -n "$SIM"
+          echo "WATAD_SIM=$SIM" >> "$GITHUB_ENV"
+          xcrun simctl boot "$SIM" || true
+          xcrun simctl bootstatus "$SIM" -b
+      - name: Verify native local director and export from the composer
+        working-directory: studio-ios
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -project WatadStudio.xcodeproj -scheme WatadStudio \
+            -configuration Debug -destination "platform=iOS Simulator,id=$WATAD_SIM" \
+            -derivedDataPath "$RUNNER_TEMP/WatadSimBuild" -parallel-testing-enabled NO \
+            -resultBundlePath "$RUNNER_TEMP/WatadOfflineTests.xcresult" \
+            -only-testing:WatadStudioTests/LocalDirectorTests \
+            -only-testing:WatadStudioTests/LocalStudioRendererTests \
+            -only-testing:WatadStudioUITests/StudioSmokeUITests/testOfflineArabicBriefProducesMP4Controls \
+            CODE_SIGNING_ALLOWED=NO WATAD_API_BASE_URL= WATAD_APPLE_AUTH=NO WATAD_SUBSCRIPTIONS=NO test
+      - name: Keep diagnostic test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: WATAD-Offline-Simulator-Results
+          path: ${{ runner.temp }}/WatadOfflineTests.xcresult
+          retention-days: 5
+          if-no-files-found: ignore

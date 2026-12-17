@@ -29,6 +29,10 @@ struct StudioAPI {
     func status(id: String) async throws -> StudioJob {
         try await decode(request(endpoint.path("api", "jobs", id)))
     }
+    func operatorLogin(code: String) async throws -> StudioSession {
+        let body = try JSONEncoder().encode(["code":code])
+        return try await decode(request(endpoint.path("api", "session", "native"), method: "POST", body: body))
+    }
     func exchange(with credential: AppleExchange) async throws -> StudioSession {
         try await decode(request(endpoint.path("api", "auth", "apple"), method: "POST", body: JSONEncoder().encode(credential)))
     }

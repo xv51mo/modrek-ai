@@ -62,7 +62,7 @@ struct StudioJob: Codable, Identifiable, Equatable {
     let videoUrl: String?
     let error: String?
 
-    enum Mode: String, Codable { case demo, live }
+    enum Mode: String, Codable { case demo, local, live }
     var fraction: Double { progress.isFinite ? min(1, max(0, progress / 100)) : 0 }
 }
 
@@ -119,10 +119,11 @@ struct EntitlementResponse: Decodable {
 enum SubscriptionGrant: Equatable { case cloud, sandbox, unconfirmed }
 
 enum StudioFailure: LocalizedError {
-    case configuration, invalidResponse, invalidAsset, tookTooLong, photosDenied, appleCredential, sessionStorage
+    case configuration, invalidResponse, invalidAsset, tookTooLong, photosDenied, appleCredential, sessionStorage, localRender
     case http(Int, String?)
     func message(_ language: StudioLanguage) -> String {
         switch self {
+        case .localRender: return language.text("ما اكتمل إخراج الفيديو على الجهاز. تأكد من مساحة التخزين وحاول مجدداً.", "On-device export did not finish. Check available storage and try again.")
         case .configuration: return language.text("رابط خادم وتد غير مُهيّأ في هذا الإصدار.", "This build has no valid Watad server configured.")
         case .invalidResponse: return language.text("استجابة الخادم غير مكتملة. جرّب مجدداً.", "The server response was incomplete. Try again.")
         case .invalidAsset: return language.text("ملف الفيديو غير متاح أو الرابط غير آمن.", "The video is unavailable or its link is not safe.")

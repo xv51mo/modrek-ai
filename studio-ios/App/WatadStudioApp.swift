@@ -82,7 +82,8 @@ private struct StudioView: View {
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(lang.text("وتد ستوديو", "Watad Studio")).font(.system(.headline, design: .rounded, weight: .bold))
-                Text(lang.text("مخرجك الذكي", "Your AI director")).font(.caption2).foregroundStyle(Color.studioMuted)
+                Text(model.config.endpoint == nil ? lang.text("يشتغل على جهازك بدون خادم", "Works on your device, no server") : lang.text("مخرجك الذكي", "Your AI director"))
+                    .font(.caption2).foregroundStyle(Color.studioMuted)
             }
             Spacer(minLength: 5)
             Button { resetConfirm = true } label: { Image(systemName: "square.and.pencil").frame(width: 44, height: 44) }
@@ -129,6 +130,7 @@ private struct StudioView: View {
                     if let preview = model.preview {
                         VideoCard(url: preview, format: model.previewFormat, mode: model.previewMode,
                                   language: lang, saving: model.saving, isPrevious: model.previewIsPrevious,
+                                  deviceAI: model.previewUsesDeviceAI,
                                   onSave: { Task { await model.saveToPhotos() } },
                                   onShare: { share = ShareFile(url: preview) })
                     }
@@ -172,7 +174,7 @@ private struct StudioView: View {
                     .padding(.horizontal, 12)
                     .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 9))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).accessibilityIdentifier("watad-sample-idea")
         }
         .padding(24)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -190,10 +192,10 @@ private struct StudioView: View {
                 Label(stage.label(lang), systemImage: "gearshape.2")
                     .font(.subheadline.bold()).foregroundStyle(.white)
                 Spacer()
-                Text("\(Int((model.job?.fraction ?? 0) * 100))%")
+                Text("\(Int((model.localProgress ?? model.job?.fraction ?? 0) * 100))%")
                     .font(.system(.caption, design: .monospaced)).foregroundStyle(Color.studioAccent)
             }
-            ProgressView(value: model.job?.fraction ?? 0)
+            ProgressView(value: model.localProgress ?? model.job?.fraction ?? 0)
                 .accessibilityLabel(startAccessibility(stage))
             if model.canCheck {
                 Button(lang.text("متابعة حالة المهمة", "Check existing job")) { model.checkExisting() }
@@ -277,6 +279,7 @@ private struct VideoCard: View {
     let language: StudioLanguage
     let saving: Bool
     let isPrevious: Bool
+    let deviceAI: Bool
     let onSave: () -> Void
     let onShare: () -> Void
     @State private var player: AVPlayer?
@@ -291,6 +294,10 @@ private struct VideoCard: View {
                     Text(language.text("تجريبي", "DEMO")).font(.caption2.bold())
                         .foregroundStyle(Color.studioAccent)
                 }
+                if mode == .local {
+                    Text(deviceAI ? language.text("ذكاء على الجهاز", "DEVICE AI") : language.text("إنتاج محلي", "LOCAL"))
+                        .font(.caption2.bold()).foregroundStyle(Color.studioAccent)
+                }
                 Text(format.ratioLabel).font(.caption.monospacedDigit())
             }
             Group {
@@ -302,6 +309,7 @@ private struct VideoCard: View {
             .frame(maxWidth: .infinity)
             .clipShape(RoundedRectangle(cornerRadius: 13))
             .task(id: url) { player?.pause(); player = AVPlayer(url: url) }
+            .accessibilityIdentifier("watad-video-preview")
             .onDisappear { player?.pause() }
 
             HStack {
@@ -346,6 +354,7 @@ private struct AccountSheet: View {
     @State private var confirmDelete = false
     @State private var serverOrigin = ""
     @State private var originInvalid = false
+    @State private var operatorCode = ""
     private var lang: StudioLanguage { model.language }
 
     var body: some View {
@@ -387,8 +396,19 @@ private struct AccountSheet: View {
                                 .frame(height: 48)
                                 .disabled(model.accountBusy || model.busy)
                         }
+                    } else if model.config.endpoint != nil {
+                        if model.session != nil {
+                            Button(lang.text("تسجيل الخروج", "Sign out")) { model.signOut() }
+                        } else {
+                            SecureField(lang.text("رمز دخول خادم وتد", "Watad server access code"), text: $operatorCode)
+                            Button(lang.text("دخول الخادم", "Sign in to server")) {
+                                let submitted = operatorCode
+                                operatorCode = ""
+                                Task { if await model.signInOperator(code: submitted) { dismiss() } }
+                            }.disabled(model.accountBusy || model.busy || operatorCode.isEmpty)
+                        }
                     } else {
-                        Text(lang.text("الدخول بحساب غير مفعّل بهذا الإصدار.", "Account sign-in is disabled in this build."))
+                        Text(lang.text("الإنتاج على الجهاز ما يحتاج حساب.", "On-device production does not require an account."))
                             .foregroundStyle(Color.studioMuted)
                     }
                 }

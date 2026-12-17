@@ -24,6 +24,8 @@ final class StudioModel: ObservableObject {
     @Published private(set) var currentStage: StudioStage?
     @Published private(set) var preview: URL?
     @Published private(set) var previewFormat: StudioFormat = .vertical
+    @Published private(set) var localProgress: Double? = nil
+    @Published private(set) var previewUsesDeviceAI = false
     @Published private(set) var previewMode: StudioJob.Mode?
     @Published private(set) var session: StudioSession?
     @Published var notice: String?
@@ -56,6 +58,7 @@ final class StudioModel: ObservableObject {
     private var work: Task<Void, Never>?
     private var jobID: String?
     private var lastCompletedID: String?
+    private var previousLocalPlan: LocalFilmPlan?
     private var contentLanguage: StudioLanguage?
     private var generation = UUID()
     private var challenge: AppleChallenge?
@@ -66,7 +69,7 @@ final class StudioModel: ObservableObject {
     init() {
         if let saved = UserDefaults.standard.string(forKey: "Watad.language"),
            let language = StudioLanguage(rawValue: saved) { self.language = language }
-        if config.usesAppleAccount { session = StudioKeychain.retrieve(config.sessionKey) }
+        if config.endpoint != nil { session = StudioKeychain.retrieve(config.sessionKey) }
     }
     private func client() throws -> StudioAPI {
         guard let endpoint = config.endpoint else { throw StudioFailure.configuration }
@@ -90,8 +93,9 @@ final class StudioModel: ObservableObject {
 
     func submit(acceptedLive: Bool = false) {
         guard canSubmit else { return }
-        guard config.endpoint != nil else { show(StudioFailure.configuration); return }
+        guard config.endpoint != nil else { produceOnDevice(); return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        localProgress = nil
         let parentID = lastCompletedID
         let outputFormat = format
         let inferred = StudioLanguage.languageOfIdea(text, fallback: language)
@@ -138,6 +142,81 @@ final class StudioModel: ObservableObject {
             }
             stop(run)
         }
+    }
+
+    func produceOnDevice() {
+        guard canSubmit else { return }
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let previous = previousLocalPlan
+        let locale = previous?.language ?? StudioLanguage.languageOfIdea(text, fallback: language)
+        let outputFormat = LocalStudioDirector.chosenFormat(text, current: format)
+        let run = begin()
+        format = outputFormat
+        localProgress = 0.05
+        currentStage = .script
+        job = nil
+        messages.append(Message(role: .viewer, text: text))
+        draft = ""
+        work = Task {
+            var output: URL?
+            do {
+                let plan = try await LocalStudioDirector.plan(idea: text, language: locale, previous: previous)
+                try Task.checkCancellation()
+                let file = try await LocalStudioRenderer.render(plan: plan, format: outputFormat) { stage, progress in
+                    guard self.generation == run else { return }
+                    self.currentStage = stage
+                    self.localProgress = max(0, min(1, progress / 100))
+                }
+                output = file
+                try Task.checkCancellation()
+                guard self.generation == run else { throw CancellationError() }
+                let asset = AVURLAsset(url: file)
+                let playable = try await asset.load(.isPlayable)
+                let tracks = try await asset.loadTracks(withMediaType: .video)
+                let narration = try await asset.loadTracks(withMediaType: .audio)
+                guard playable, !tracks.isEmpty, !narration.isEmpty else { throw StudioFailure.invalidAsset }
+                try Task.checkCancellation()
+                guard self.generation == run else { throw CancellationError() }
+                if let preview { try? FileManager.default.removeItem(at: preview) }
+                try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+                preview = file
+                output = nil
+                previewFormat = outputFormat
+                previewMode = .local
+                previewUsesDeviceAI = plan.usedDeviceAI
+                previousLocalPlan = plan
+                currentStage = .ready
+                messages.append(Message(role: .director, text: plan.usedDeviceAI
+                    ? language.text("جهز الفيديو على جهازك باستخدام نموذج Apple المحلي وصوت النظام. ما انرسلت الفكرة لأي خادم.",
+                                    "Your video was made on this iPhone with Apple's on-device model and the system voice. Nothing was sent to a server.")
+                    : language.text("جهز الفيديو على جهازك بتصميم وقالب تلقائي وصوت النظام، بدون خادم.",
+                                    "Your video was made on this iPhone with automatic templates and the system voice. No server was used.")))
+            } catch {
+                if let output { try? FileManager.default.removeItem(at: output) }
+                guard self.generation == run, !Task.isCancelled else { return }
+                currentStage = .failed
+                if draft.isEmpty { draft = text }
+                if let localized = error as? LocalizedError,
+                   localized.errorDescription != nil {
+                    show(error)
+                } else {
+                    show(StudioFailure.localRender)
+                }
+            }
+            stop(run)
+        }
+    }
+
+    func signInOperator(code: String) async -> Bool {
+        guard let endpoint = config.endpoint, endpoint.baseURL.scheme == "https", !busy, !accountBusy, !code.isEmpty else { return false }
+        accountBusy = true
+        defer { accountBusy = false }
+        do {
+            let next = try await client().operatorLogin(code:code)
+            try StudioKeychain.save(next, for: config.sessionKey)
+            session = next
+            return true
+        } catch { show(error); return false }
     }
 
     func checkExisting() {
@@ -211,6 +290,7 @@ final class StudioModel: ObservableObject {
                 preview = file
                 previewFormat = result.format
                 previewMode = result.mode
+                previewUsesDeviceAI = false
                 lastCompletedID = result.id
                 messages.append(Message(role: .director, text: result.mode == .demo
                     ? language.text("الفيديو التجريبي جاهز. تگدر تكتب تعديل ويظل كل المونتاج تلقائي.",
@@ -236,6 +316,9 @@ final class StudioModel: ObservableObject {
         consentPrompt = false
         jobID = nil
         lastCompletedID = nil
+        previousLocalPlan = nil
+        localProgress = nil
+        previewUsesDeviceAI = false
         contentLanguage = nil
         UserDefaults.standard.removeObject(forKey: persistenceKey)
         if let preview { try? FileManager.default.removeItem(at: preview) }

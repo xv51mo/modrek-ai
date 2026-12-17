@@ -1,6 +1,14 @@
 # WATAD Studio for iPhone / iPad
 
-واجهة SwiftUI تبدي بفكرة قصيرة وتنتهي بمعاينة فيديو وملف MP4. تدعم المحادثة بالعربي والإنجليزي، وتضبط اتجاه الواجهة من الإعدادات. ما بيها تايم لاين ولا مفاتيح API. تطبيق الآيفون يستهلك نفس خادم `studio-next`، مو صفحة ويب مغلّفة. الخادم يحدد إذا المهمة تجريبية أو حية؛ المود التجريبي يظهر بعلامة واضحة.
+واجهة SwiftUI أصلية بالعربي والإنجليزي، تبدي بفكرة قصيرة وتنتهي بمعاينة وMP4. إذا ما مهيّأ خادم، يشتغل التوليد على الجهاز بدون إنترنت ولا مفتاح: نموذج Apple المحلي عند توفره ودعمه للغة، وإلا قوالب تلقائية موسومة بشكل واضح. تقدر تختار الخادم من الإعدادات إذا عندك عنوان HTTPS موثوق. التعليق المحلي بصوت نظام الآيفون، مو Google Fenrir.
+
+## Offline by default in the unsigned release
+
+- Sign with your own provisioning setup before installing. Then type an idea; no server setting is required for on-device export.
+- Apple Foundation Models is used only on supported devices and supported languages when available. Other devices or locales use editable-by-chat local templates; it is not a cloud LLM.
+- System voices are not a guaranteed Iraqi voice. If the system does not provide a voice, the app reports what happened instead of calling it Fenrir. Arabic and English video captions are composed as full shaped text runs.
+- In Debug, remove the default URL with the build setting WATAD_API_BASE_URL="" to test the offline flow. No account or purchase is required.
+- Setting a trusted remote endpoint is optional. Private cloud operators can sign in natively once the server's native code exchange route is deployed; the code is passed over HTTPS and is not stored in the app.
 
 ## Run against the keyless demo
 
