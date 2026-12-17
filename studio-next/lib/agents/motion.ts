@@ -1,18 +1,29 @@
 import {FPS, type Caption, type FrameWord, type MotionScene, type Plan, type Transition} from './scene-schema';
 import {type VoiceSegment,SAMPLES_PER_FRAME} from './audio';
-const SETS: Record<Plan['energy'], readonly Transition[]> = {
-  'high-energy':['whip','glitch','flash','shake','zoom','wipe','push'],
-  cinematic:['push','wipe','zoom','push','flash'],
-  clean:['wipe','push','zoom','wipe','push']
+// Shot purpose and artwork drive the entrance, not the scene index.
+const DIRECTED: Record<Plan['energy'], Record<'type'|'gesture'|'depth'|'signal', readonly Transition[]>> = {
+  'high-energy':{type:['wipe','push'],gesture:['whip','wipe'],depth:['zoom','push'],signal:['glitch','whip']},
+  cinematic:{type:['wipe','push'],gesture:['wipe','push'],depth:['zoom','wipe'],signal:['push','zoom']},
+  clean:{type:['wipe','push'],gesture:['push','wipe'],depth:['zoom','push'],signal:['wipe','push']},
 };
+export function sceneTransition(energy:Plan['energy'],scene:Plan['scenes'][number],previous?:Transition):Transition{
+  if(scene.role==='hook')return 'push';
+  const kind=scene.motif==='paper'||scene.motif==='steps'||scene.motif==='grid'?'type':
+    scene.motif==='signal'||scene.motif==='pulse'?'signal':
+    scene.motif==='orbit'||scene.motif==='moon'||scene.motif==='constellation'?'depth':'gesture';
+  if(scene.role==='payoff')return previous==='push'?'zoom':'push';
+  const options=DIRECTED[energy][kind];
+  return options.find(t=>t!==previous) ?? options[0];
+}
 const norm=(word:string)=>word.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
 function weight(w:string){return Math.max(1.5,Math.sqrt(Array.from(w).length)+( /[.!؟?,،]/u.test(w) ? .85 : 0));}
 export function makeMotion(plan:Plan,voices:VoiceSegment[]){
   const hits:{frame:number;kind:'whoosh'|'pop'|'impact'|'riser'}[]=[];
-  let offset=0;
+  let offset=0;let prevTransition:Transition|undefined;
   const scenes:MotionScene[]=plan.scenes.map((scene,i)=>{
     const {frames,samples}=voices[i];
-    const choices=SETS[plan.energy];const transition=choices[(i+(scene.motif==='signal'?1:0))%choices.length];
+    const transition=sceneTransition(plan.energy,scene,prevTransition);
+    prevTransition=transition;
     if(i>0)hits.push({frame:offset,kind:transition==='flash'||transition==='shake'?'impact':transition==='glitch'?'pop':'whoosh'});
     if(i===0&&frames>FPS)hits.push({frame:0,kind:'riser'});
     const terms=scene.narration.split(/\s+/u).filter(Boolean);

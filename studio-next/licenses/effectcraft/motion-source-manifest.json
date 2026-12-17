@@ -1,0 +1,116 @@
+{
+  "upstream": "EffectCraft",
+  "commit": "4f9764be527c994bf0b3882f75f48facd6d0131d",
+  "author": "EffectCraft contributors",
+  "format": "source-credit/fixed-data-only",
+  "sources": [
+    {
+      "source": "https://github.com/storytold/effectcraft/blob/4f9764be527c994bf0b3882f75f48facd6d0131d/crates/engine/presets/transitions.json",
+      "attributionSource": "https://github.com/storytold/effectcraft/blob/4f9764be527c994bf0b3882f75f48facd6d0131d/crates/engine/presets/transitions.json.attribution",
+      "sourceSha256": "7497f2fefb2d22693161d67f91f849e3327c32e6d4cd14bcd868ee76cbcc91fd",
+      "license": "MIT (selected from MIT OR Apache-2.0)",
+      "presets": [
+        {
+          "id": "fadeIn",
+          "name": "Fade In",
+          "category": "Transitions",
+          "direction": "in",
+          "description": "The layer fades up from transparent over half a second.",
+          "layer": {
+            "keys": {
+              "transform/opacity": [
+                [
+                  0,
+                  0
+                ],
+                [
+                  0.5,
+                  100
+                ]
+              ]
+            },
+            "ease": true
+          }
+        },
+        {
+          "id": "diagonalSweepIn",
+          "name": "Diagonal Sweep In",
+          "category": "Transitions",
+          "direction": "in",
+          "description": "A wide, very soft edge sweeps in from the bottom-left corner.",
+          "effects": [
+            {
+              "effect": "ec.transition.linearwipe",
+              "set": {
+                "angle": 45,
+                "feather": 160
+              },
+              "keys": {
+                "completion": [
+                  [
+                    0,
+                    100
+                  ],
+                  [
+                    1.2,
+                    0
+                  ]
+                ]
+              },
+              "ease": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "source": "https://github.com/storytold/effectcraft/blob/4f9764be527c994bf0b3882f75f48facd6d0131d/crates/engine/presets/text_animators.json",
+      "attributionSource": "https://github.com/storytold/effectcraft/blob/4f9764be527c994bf0b3882f75f48facd6d0131d/crates/engine/presets/text_animators.json.attribution",
+      "sourceSha256": "6b78d5c17c48ba56cd30e34b45ad7ab47813d35df9fca6934bc03cbc81cb246f",
+      "license": "MIT (selected from MIT OR Apache-2.0)",
+      "presets": [
+        {
+          "id": "fadeUpCharacters",
+          "name": "Fade Up Characters",
+          "description": "Characters fade in while rising into place, left to right.",
+          "animators": [
+            {
+              "name": "Fade Up",
+              "properties": {
+                "opacity": 0,
+                "position": [
+                  0,
+                  40,
+                  0
+                ]
+              },
+              "selectors": [
+                {
+                  "kind": "range",
+                  "set": {
+                    "advanced/shape": 1,
+                    "advanced/easeHigh": 50,
+                    "advanced/easeLow": 50
+                  },
+                  "keys": {
+                    "offset": [
+                      [
+                        0,
+                        -100
+                      ],
+                      [
+                        1.5,
+                        100
+                      ]
+                    ]
+                  },
+                  "ease": true
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

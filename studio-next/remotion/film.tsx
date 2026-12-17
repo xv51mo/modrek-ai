@@ -4,6 +4,7 @@ import '@fontsource/cairo/800.css';
 import {AbsoluteFill, Audio, Easing, interpolate, useCurrentFrame, useVideoConfig, useDelayRender} from 'remotion';
 import {FPS, type MotionScene, type Transition, type CompositionProps} from '../lib/agents/scene-schema';
 import {assembleArtwork, type Artwork} from '../lib/agents/assets';
+import {motionIn} from '../lib/agents/effectcraft-motion';
 const W='WATAD / STUDIO';
 const font='"Cairo","IBM Plex Sans Arabic","Noto Sans Arabic","DejaVu Sans",Arial,sans-serif';
 const mono='"DejaVu Sans Mono",monospace';
@@ -94,8 +95,9 @@ function SceneView({scene,art,t,p}:{scene:MotionScene;art:Artwork;t:number;p:Com
   const titleSize=portrait?(scene.title.length>32?66:90):(scene.title.length>30?66:80);
   const titlePos=portrait?{left:86,right:86,top:291}:{left:107,right:'53%',top:310};
   const plate=portrait?{left:117,right:117,top:590,height:740}:{left:'48%',right:70,top:197,height:620};
-  const rise=ramp(t,0,16,32,0);
-  const incoming=scene.role==='hook'?start(t,'push'):start(t,scene.transition);
+  const craft=motionIn(t,FPS,f,height);
+  const sweeping=scene.transition==='wipe';
+  const incoming=scene.role==='hook'?start(t,'push'):sweeping?{}:start(t,scene.transition);
   const typeEffect=scene.transition==='glitch'&&t<9;
   return <AbsoluteFill style={{background:base,color:'#f2f7fc',fontFamily:font,overflow:'hidden'}}>
     <AbsoluteFill style={{background:`radial-gradient(ellipse at ${50+10*Math.sin(sec)}% ${46+9*Math.cos(sec*.7)}%, ${accent}28, transparent 60%),radial-gradient(ellipse at 0% 100%, ${second}18, transparent 53%)`}}/>
@@ -105,16 +107,16 @@ function SceneView({scene,art,t,p}:{scene:MotionScene;art:Artwork;t:number;p:Com
       <span style={{display:'flex',alignItems:'center',gap:16}}><span style={{background:accent,width:17,height:17,display:'inline-block',transform:'rotate(-12deg)',borderRadius:5}}/>{W}</span>
       <span>{art.index} / {String(p.scenes.length).padStart(2,'0')}</span>
     </div>
-    <AbsoluteFill style={{...incoming,...(p.demo?{filter:undefined}:{}),opacity:ramp(t,0,8,.32,1)}}>
-      <div style={{position:'absolute',...titlePos,transform:`translateY(${rise}px)`,textAlign:ar?'right':'left'}} dir={ar?'rtl':'ltr'}>
+    <AbsoluteFill style={{...incoming,...(p.demo?{filter:undefined}:{}),opacity:scene.role==='hook'?craft.fade:ramp(t,0,8,.56,1)}}>
+      <div style={{position:'absolute',...titlePos,transform:`translateY(${craft.titleOffset}px)`,textAlign:ar?'right':'left'}} dir={ar?'rtl':'ltr'}>
         <div style={{fontSize:portrait?26:23,color:accent,fontWeight:800,letterSpacing:ar?0:4,marginBottom:14}}>{ar?({hook:'البداية',explain:'الفكرة',example:'التطبيق',payoff:'الخلاصة'}[scene.role]):scene.role.toUpperCase()}</div>
-        <div style={{fontSize:titleSize,fontWeight:800,lineHeight:1.16,textWrap:'balance',overflowWrap:'anywhere'}}>{scene.title}</div>
+        <div style={{fontSize:titleSize,fontWeight:800,lineHeight:1.16,textWrap:'balance',overflowWrap:'anywhere',opacity:.3+.7*craft.rise}}>{scene.title}</div>
         <div style={{width:124+42*Math.sin(sec*1.1),height:5,marginTop:23,borderRadius:6,background:`linear-gradient(90deg,${second},${accent})`}}/>
       </div>
       <div style={{position:'absolute',...plate,display:'grid',placeItems:'center',padding:'29px 40px',borderRadius:38,border:`2px solid ${accent}50`,background:`linear-gradient(145deg,${accent}0a,#06101f80)`,transform:`translateY(${unify(Math.sin(t/23)*8)}px) scale(${zoom})`,boxShadow:p.demo?`0 8px 17px ${base}`:`0 28px 95px ${base}, inset 0 0 50px ${accent}14`}}>
         <div style={{position:'absolute',inset:19,borderRadius:30,border:`1px dashed ${accent}26`}}/>
         <div style={{position:'absolute',top:36,left:44,fontSize:21,color:accent,letterSpacing:ar?0:3}}>{art.label}</div>
-        <div style={{width:'86%',height:'89%',filter:p.demo?undefined:`drop-shadow(0 2px 22px ${accent}27)`}}><Graphic art={art} t={visualFrame} accent={accent} second={second}/></div>
+        <div style={{width:'86%',height:'89%',maskImage:sweeping?craft.artworkMask:undefined,filter:p.demo?undefined:`drop-shadow(0 2px 22px ${accent}27)`}}><Graphic art={art} t={visualFrame} accent={accent} second={second}/></div>
         <div style={{position:'absolute',bottom:37,right:44,fontFamily:mono,fontSize:16,color:'#c9dae5',letterSpacing:3}}>0{art.seed%8+1} / {String(Math.min(99,Math.floor(t/f*100))).padStart(2,'0')}</div>
       </div>
     </AbsoluteFill>

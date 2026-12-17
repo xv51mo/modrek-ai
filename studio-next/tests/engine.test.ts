@@ -45,6 +45,14 @@ test('reject unsupported verification requests and invalid language',async()=>{
   assert.throws(()=>schema.checkedPlan(a,'ar'),/Arabic narration/);
   assert.deepEqual(schema.checkedPlan({...a,palette:['#ffffff','#ffffff','#ffffff']},'en').palette,a.palette);
 });
+test('motion selection follows scene purpose and artwork without repeating adjacent transitions',()=>{
+  const beat={title:'A test',narration:'A test',keywords:[],role:'example'} as const;
+  assert.equal(motion.sceneTransition('cinematic',{...beat,keywords:[],motif:'paper'}),'wipe');
+  assert.equal(motion.sceneTransition('cinematic',{...beat,keywords:[],motif:'orbit'},'wipe'),'zoom');
+  assert.equal(motion.sceneTransition('high-energy',{...beat,keywords:[],motif:'signal'}),'glitch');
+  assert.equal(motion.sceneTransition('high-energy',{...beat,keywords:[],motif:'signal'},'glitch'),'whip');
+  assert.equal(motion.sceneTransition('clean',{...beat,keywords:[],motif:'paper',role:'payoff'},'wipe'),'push');
+});
 test('composition timing is frame exact and keyword hits get mix cues',async()=>{
   const plan=await director.makePlan('قلل وقت الهاتف','ar','demo');
   const segments=plan.scenes.map(()=>({frames:100,samples:new Int16Array(100*audio.SAMPLES_PER_FRAME),voiced:false}));
